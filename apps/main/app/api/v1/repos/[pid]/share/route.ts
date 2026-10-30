@@ -5,7 +5,7 @@ import { getSession } from "@/lib/api/auth-guard";
 import { errorResponse } from "@/lib/api/errors";
 import { isPgError, PG_UNIQUE_VIOLATION } from "@/lib/api/pg-errors";
 import { requestOrigin } from "@/lib/api/request-origin";
-import { requireRepoShareOwner, requireRepoShareReader, shareUrl } from "@/lib/repo/route-helpers";
+import { requireRepoShareManager, requireRepoShareReader, shareUrl } from "@/lib/repo/route-helpers";
 
 type Ctx = { params: Promise<{ pid: string }> };
 
@@ -36,7 +36,7 @@ export async function GET(request: Request, { params }: Ctx) {
 
 /**
  * POST /api/v1/repos/:pid/share  { password? }
- * 建项目级分享链接（只给创建者）；已有 → 409 share_already_exists。密码规则同方案级分享（可选，6..200）。
+ * 建项目级分享链接（创建者；团队项目另给负责人、管理员）；已有 → 409 share_already_exists。密码规则同方案级分享（可选，6..200）。
  * 带密码时同时存可取回的密文（share-password）。
  */
 export async function POST(request: Request, { params }: Ctx) {
@@ -49,7 +49,7 @@ export async function POST(request: Request, { params }: Ctx) {
   }
   if (!session) return errorResponse("unauthorized");
   const { pid } = await params;
-  const repo = await requireRepoShareOwner(pid, session);
+  const repo = await requireRepoShareManager(pid, session);
   if (repo instanceof Response) return repo;
 
   let body: unknown;

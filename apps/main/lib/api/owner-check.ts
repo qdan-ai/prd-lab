@@ -1,5 +1,5 @@
 import { and, eq, isNull } from "drizzle-orm";
-import { db, projects, versions } from "@prd-lab/core";
+import { db, getTeamAccess, projects, roleAtLeast, versions, type TeamAccess } from "@prd-lab/core";
 import type { Session } from "@/lib/api/auth-guard"; // import type 避免运行时循环依赖
 
 /** Editing and deletion are creator-only, independent of site or collaboration roles. */
@@ -11,14 +11,26 @@ export function canEditProject(
 }
 
 /**
- * 分享的写入（建链接、改密码、去密码、撤销）与方案级分享的读取只给创建者。
- * 团队项目的项目级链接，未移除的成员也可读（`requireRepoShareReader`，`@/lib/repo/route-helpers`）。
+ * 管理分享（建链接、改密码、去密码、撤销，以及网页分享框读链接）：创建者；
+ * 已开启团队协作的项目里，另给未移除的负责人、管理员。角色每次现查（`getTeamAccess`），在入口判断。
+ * 团队项目的项目级链接，未移除的成员都可读（`requireRepoShareReader`，`@/lib/repo/route-helpers`）。
  */
-export function canManageProjectShares(
+export async function canManageProjectShares(
+  target: { projectId: string; ownerId: string },
+  session: Pick<Session, "userId">,
+): Promise<boolean> {
+  if (target.ownerId === session.userId) return true;
+  return canManageSharesWith(target, session, await getTeamAccess(target.projectId, session.userId));
+}
+
+/** 同 {@link canManageProjectShares}，用调用方已查到的团队身份（`getTeamAccess` 的结果）判断。 */
+export function canManageSharesWith(
   target: { ownerId: string },
   session: Pick<Session, "userId">,
+  access: TeamAccess | null,
 ): boolean {
-  return target.ownerId === session.userId;
+  if (target.ownerId === session.userId) return true;
+  return access?.enabled === true && access.role !== null && roleAtLeast(access.role, "admin");
 }
 
 /** Evaluate against the locked/current project row, not a client-supplied visibility. */

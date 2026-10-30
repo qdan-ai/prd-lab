@@ -20,7 +20,7 @@ type Ctx = { params: Promise<{ shareId: string }> };
 /**
  * PATCH /api/v1/shares/:shareId
  *
- * owner-only。密码管理三合一，请求体为互斥 tagged union：
+ * 能管理分享的人可用（`canManageProjectShares`）。密码管理三合一，请求体为互斥 tagged union：
  *   - { action: "set", password }   → 设/改密码：校验 6..200，写新 hash，password_version + 1（旧 cookie pv 失效）；
  *                                      仓库项目的项目级链接同时写可取回的密文（share-password，同一条 UPDATE）。
  *   - { action: "remove" }          → 去密码：password_hash 与密文清空，pv 不变（无密码分支不读 cookie，正在看的访客不受影响）。
@@ -46,7 +46,7 @@ export async function PATCH(request: Request, { params }: Ctx) {
   const parsed = parsePatchBody(body);
   if (!parsed.ok) return errorResponse("validation_error", parsed.message);
 
-  const lookup = await loadShareForOwner(shareId, session);
+  const lookup = await loadShareForManager(shareId, session);
   if (lookup.kind === "error") return errorResponse(lookup.code);
 
   if (parsed.action === "set") {
@@ -81,7 +81,7 @@ export async function PATCH(request: Request, { params }: Ctx) {
 /**
  * DELETE /api/v1/shares/:shareId
  *
- * owner-only 软删（写 revoked_at，同时清掉可取回的密码密文）。撤销后 active 索引释放，可立即新建。
+ * 能管理分享的人可用；软删（写 revoked_at，同时清掉可取回的密码密文）。撤销后 active 索引释放，可立即新建。
  */
 export async function DELETE(_: Request, { params }: Ctx) {
   let session;
@@ -94,7 +94,7 @@ export async function DELETE(_: Request, { params }: Ctx) {
   if (!session) return errorResponse("unauthorized");
   const { shareId } = await params;
 
-  const lookup = await loadShareForOwner(shareId, session);
+  const lookup = await loadShareForManager(shareId, session);
   if (lookup.kind === "error") return errorResponse(lookup.code);
 
   await revokeShareLink(shareId);
@@ -107,7 +107,7 @@ type LoadResult =
   | { kind: "ok"; versionId: string }
   | { kind: "error"; code: "share_not_found" | "share_revoked" | "not_owner" };
 
-async function loadShareForOwner(
+async function loadShareForManager(
   shareId: string,
   session: Pick<Session, "userId" | "isAdmin">,
 ): Promise<LoadResult> {
@@ -115,6 +115,7 @@ async function loadShareForOwner(
     .select({
       versionId: shareLinks.versionId,
       revokedAt: shareLinks.revokedAt,
+      projectId: projects.id,
       ownerId: projects.ownerId,
       visibility: projects.visibility,
     })
@@ -125,7 +126,7 @@ async function loadShareForOwner(
     .limit(1);
   const row = rows[0];
   if (!row) return { kind: "error", code: "share_not_found" };
-  if (!canManageProjectShares(row, session)) return { kind: "error", code: "not_owner" };
+  if (!(await canManageProjectShares(row, session))) return { kind: "error", code: "not_owner" };
   if (row.revokedAt !== null) return { kind: "error", code: "share_revoked" };
   return { kind: "ok", versionId: row.versionId };
 }

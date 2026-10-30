@@ -61,7 +61,7 @@ export async function requireReadableRepo(
   }
 }
 
-/** Share configuration is owner-only, not the team's admin capability. */
+/** 建项目级分享链接：只给项目创建者（团队里即负责人）。 */
 export async function requireRepoShareOwner(
   pid: string,
   session: Pick<Session, "userId">,
@@ -72,7 +72,36 @@ export async function requireRepoShareOwner(
   return repo;
 }
 
-/** Read-only AI prompt retains its existing gate; it cannot modify share configuration. */
+/**
+ * 读项目级分享链接（含可取回的访问密码）：
+ *   - 已开启团队协作：任何未移除的成员（负责人、管理员、成员）；非成员、网站管理员、已移除成员 → not_owner；
+ *   - 没开启：只给创建者。
+ * 不可读的项目（私有且不是成员）由 `requireReadableRepo` 先回 not_found。
+ */
+export async function requireRepoShareReader(
+  pid: string,
+  session: Pick<Session, "userId">,
+): Promise<RepoProject | Response> {
+  const repo = await requireReadableRepo(pid, session);
+  if (repo instanceof Response) return repo;
+  if (!(await canReadSharePassword(repo, session))) return errorResponse("not_owner");
+  return repo;
+}
+
+/** 能不能拿到访问密码明文：创建者，或已开启团队协作的项目里未移除的成员。 */
+export async function canReadSharePassword(
+  repo: Pick<RepoProject, "id" | "ownerId">,
+  session: Pick<Session, "userId">,
+): Promise<boolean> {
+  if (repo.ownerId === session.userId) return true;
+  const access = await getTeamAccess(repo.id, session.userId);
+  return access?.enabled === true && access.role !== null;
+}
+
+/**
+ * 「复制给 AI」的提示词：已开启团队协作时给任何未移除的成员；没开启时给创建者，以及团队可见项目上的网站管理员。
+ * 提示词里的访问密码另按 {@link canReadSharePassword} 判断。
+ */
 export async function requireRepoAgentPromptAccess(
   pid: string,
   session: Pick<Session, "userId" | "isAdmin">,
@@ -82,7 +111,6 @@ export async function requireRepoAgentPromptAccess(
   const access = await getTeamAccess(pid, session.userId);
   if (access?.enabled) {
     if (access.role === null) return errorResponse("not_owner");
-    if (!roleAtLeast(access.role, "admin")) return errorResponse("forbidden_role");
   } else if (repo.ownerId !== session.userId && !(session.isAdmin && repo.visibility === "team")) {
     return errorResponse("not_owner");
   }

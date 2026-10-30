@@ -1,6 +1,16 @@
 import { AuthenticationUnavailableError } from "@/lib/auth/errors";
-import { and, eq, isNull, sql } from "drizzle-orm";
-import { db, hashPassword, notTeamVersion, projects, shareLinks, versions } from "@prd-lab/core";
+import { and, eq, isNull } from "drizzle-orm";
+import {
+  db,
+  hashPassword,
+  notTeamVersion,
+  projects,
+  removeSharePassword,
+  revokeShareLink,
+  setSharePassword,
+  shareLinks,
+  versions,
+} from "@prd-lab/core";
 import { getSession, type Session } from "@/lib/api/auth-guard";
 import { canManageProjectShares } from "@/lib/api/owner-check";
 import { errorResponse } from "@/lib/api/errors";
@@ -11,8 +21,9 @@ type Ctx = { params: Promise<{ shareId: string }> };
  * PATCH /api/v1/shares/:shareId
  *
  * owner-only。密码管理三合一，请求体为互斥 tagged union：
- *   - { action: "set", password }   → 设/改密码：校验 6..200，写新 hash，password_version + 1（旧 cookie pv 失效）。
- *   - { action: "remove" }          → 去密码：password_hash = null，pv 不变（无密码分支不读 cookie，正在看的访客不受影响）。
+ *   - { action: "set", password }   → 设/改密码：校验 6..200，写新 hash，password_version + 1（旧 cookie pv 失效）；
+ *                                      仓库项目的项目级链接同时写可取回的密文（share-password，同一条 UPDATE）。
+ *   - { action: "remove" }          → 去密码：password_hash 与密文清空，pv 不变（无密码分支不读 cookie，正在看的访客不受影响）。
  * 已 revoked → 410 share_revoked。
  */
 export async function PATCH(request: Request, { params }: Ctx) {
@@ -38,21 +49,13 @@ export async function PATCH(request: Request, { params }: Ctx) {
   const lookup = await loadShareForOwner(shareId, session);
   if (lookup.kind === "error") return errorResponse(lookup.code);
 
-  const setObj: Record<string, unknown> =
-    parsed.action === "set"
-      ? {
-          passwordHash: await hashPassword(parsed.password),
-          passwordVersion: sql`${shareLinks.passwordVersion} + 1`,
-        }
-      : {
-          // 去密码：pv 不变（见状态迁移矩阵）。
-          passwordHash: null,
-        };
-
-  await db
-    .update(shareLinks)
-    .set(setObj)
-    .where(and(eq(shareLinks.id, shareId), isNull(shareLinks.revokedAt)));
+  if (parsed.action === "set") {
+    const result = await setSharePassword(shareId, parsed.password, await hashPassword(parsed.password));
+    if (result.kind === "missing") return errorResponse("share_not_found");
+  } else {
+    // 去密码：pv 不变（见状态迁移矩阵）。
+    await removeSharePassword(shareId);
+  }
   const [row] = await db
     .select({
       id: shareLinks.id,
@@ -78,7 +81,7 @@ export async function PATCH(request: Request, { params }: Ctx) {
 /**
  * DELETE /api/v1/shares/:shareId
  *
- * owner-only 软删（写 revoked_at）。撤销后 active 索引释放，可立即新建。
+ * owner-only 软删（写 revoked_at，同时清掉可取回的密码密文）。撤销后 active 索引释放，可立即新建。
  */
 export async function DELETE(_: Request, { params }: Ctx) {
   let session;
@@ -94,10 +97,7 @@ export async function DELETE(_: Request, { params }: Ctx) {
   const lookup = await loadShareForOwner(shareId, session);
   if (lookup.kind === "error") return errorResponse(lookup.code);
 
-  await db
-    .update(shareLinks)
-    .set({ revokedAt: new Date() })
-    .where(and(eq(shareLinks.id, shareId), isNull(shareLinks.revokedAt)));
+  await revokeShareLink(shareId);
   return new Response(null, { status: 204 });
 }
 

@@ -10,7 +10,10 @@ export function canEditProject(
   return target.ownerId === session.userId;
 }
 
-/** Share configuration (including GET) is creator-only for every project kind. */
+/**
+ * 分享的写入（建链接、改密码、去密码、撤销）与方案级分享的读取只给创建者。
+ * 团队项目的项目级链接，未移除的成员也可读（`requireRepoShareReader`，`@/lib/repo/route-helpers`）。
+ */
 export function canManageProjectShares(
   target: { ownerId: string },
   session: Pick<Session, "userId">,

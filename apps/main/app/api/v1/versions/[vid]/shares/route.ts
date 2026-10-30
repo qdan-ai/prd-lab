@@ -1,6 +1,6 @@
 import { AuthenticationUnavailableError } from "@/lib/auth/errors";
 import { and, eq, isNull } from "drizzle-orm";
-import { db, generateShareId, hashPassword, notTeamVersion, shareLinks, projects, versions } from "@prd-lab/core";
+import { cipherForNewShare, db, generateShareId, hashPassword, notTeamVersion, shareLinks, projects, versions } from "@prd-lab/core";
 import { getSession } from "@/lib/api/auth-guard";
 import { canManageProjectShares } from "@/lib/api/owner-check";
 import { errorResponse } from "@/lib/api/errors";
@@ -66,6 +66,7 @@ export async function GET(_: Request, { params }: Ctx) {
  * POST /api/v1/versions/:vid/shares
  *
  * S19：share 绑方案（version）级。已有 active link → 409 share_already_exists。
+ * 仓库项目的系统方案（网页仓库项目页的分享框走这里）带密码时同时存可取回的密文（share-password）。
  */
 export async function POST(request: Request, { params }: Ctx) {
   let session;
@@ -110,6 +111,7 @@ export async function POST(request: Request, { params }: Ctx) {
       versionId: vid,
       passwordHash,
       passwordVersion: 1,
+      passwordCipher: await cipherForNewShare(vid, id, parsed.password),
       createdBy: session.userId,
     });
     const [row] = await db

@@ -4,8 +4,8 @@
 # 链路:
 #   1. 本地 git archive HEAD -> tar.gz
 #   2. scp 到服务器 /opt/prd-lab/
-#   3. ssh 进服务器: 解压 -> docker compose build (带 --env-file) -> recreate main/preview
-#      -> docker exec nginx reload -> [可选] db:migrate -> [可选] docker prune
+#   3. ssh 进服务器: 解压 -> docker compose build (带 --env-file) -> [--migrate-first] 用新镜像跑 db:migrate
+#      -> recreate main/preview -> docker exec nginx reload -> [--migrate] db:migrate -> [可选] docker prune
 #      -> 健康检查 curl 主站 + 预览站
 #   4. stdout 提示团队成员硬刷新（旧 server action ID 会触发 500）
 #
@@ -19,7 +19,9 @@
 #
 # 用法:
 #   ./scripts/deploy.sh                 # 标准部署
-#   ./scripts/deploy.sh --migrate       # 部署 + 跑 schema migration
+#   ./scripts/deploy.sh --migrate       # 部署 + 跑 schema migration（换容器之后跑）
+#   ./scripts/deploy.sh --migrate-first # 部署 + 先用新镜像跑 schema migration，成功后才换容器；
+#                                       #   迁移失败就停下，线上仍是旧服务（新代码依赖新列时用这个）
 #   ./scripts/deploy.sh --force         # 允许带 unstaged 改动
 #   ./scripts/deploy.sh --skip-prune    # 跳过 docker prune（紧急部署用）
 #   ./scripts/deploy.sh --dry-run       # 只打印将要执行的步骤、不真的执行（前置检查照常跑）
@@ -46,6 +48,7 @@ COMPOSE_FILE="docker-compose.prod.yml"
 
 # ─── flag 解析 ──────────────────────────────────────────
 WITH_MIGRATE=0
+MIGRATE_FIRST=0
 FORCE=0
 SKIP_PRUNE=0
 DRY_RUN=0
@@ -53,6 +56,7 @@ ALLOW_GCANVAS_DRIFT=0
 for arg in "$@"; do
   case "$arg" in
     --migrate)    WITH_MIGRATE=1 ;;
+    --migrate-first) MIGRATE_FIRST=1 ;;
     --force)      FORCE=1 ;;
     --skip-prune) SKIP_PRUNE=1 ;;
     --dry-run)    DRY_RUN=1 ;;
@@ -67,6 +71,11 @@ for arg in "$@"; do
       ;;
   esac
 done
+
+if [[ "$WITH_MIGRATE" -eq 1 && "$MIGRATE_FIRST" -eq 1 ]]; then
+  echo "✗ --migrate 与 --migrate-first 只能选一个" >&2
+  exit 2
+fi
 
 # ─── helpers ────────────────────────────────────────────
 log()  { printf "\033[36m▸\033[0m %s\n" "$*"; }
@@ -142,7 +151,7 @@ else
   fi
 fi
 
-ok "前置检查通过（host=$DEPLOY_HOST, root=$REMOTE_ROOT, migrate=$WITH_MIGRATE, prune=$([ $SKIP_PRUNE -eq 0 ] && echo on || echo off)）"
+ok "前置检查通过（host=$DEPLOY_HOST, root=$REMOTE_ROOT, migrate=$WITH_MIGRATE, migrate-first=$MIGRATE_FIRST, prune=$([ $SKIP_PRUNE -eq 0 ] && echo on || echo off)）"
 
 # ─── 1. 本地打包 ────────────────────────────────────────
 log "本地打包: git archive HEAD -> $LOCAL_TAR"
@@ -191,6 +200,13 @@ cd repo/docker
 
 echo "▸ docker compose build main（带 --env-file ../.env，R20 防 NEXT_PUBLIC_* 漏注入）"
 docker compose -f $COMPOSE_FILE --env-file ../.env build main
+
+if [[ "$MIGRATE_FIRST" -eq 1 ]]; then
+  # 用刚构建的新镜像起一次性容器跑迁移（不占端口、不动正在服务的旧容器）；失败则 set -e 在这里停下，不换容器
+  echo "▸ 先跑 schema migration（新镜像，一次性容器）"
+  docker compose -f $COMPOSE_FILE --env-file ../.env run --rm --no-deps -T --name prd-lab-migrate-\$\$ main pnpm --filter @prd-lab/core db:migrate
+  echo "✓ migration 完成，接着换容器"
+fi
 
 echo "▸ recreate main + preview"
 docker compose -f $COMPOSE_FILE --env-file ../.env up -d --force-recreate main preview

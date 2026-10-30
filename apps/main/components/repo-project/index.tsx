@@ -36,7 +36,10 @@ interface Props {
   systemVersionId: string;
   /** 项目简介（G-canvas 推送时带上）；没有为 null */
   summary: string | null;
+  /** 创建者：删除项目 */
   canManage: boolean;
+  /** 管理访客链接（〔分享〕、访客链接卡、分享框）：创建者，或团队项目的负责人、管理员 */
+  canManageShare: boolean;
   canChangeVisibility: boolean;
   /** 已开启团队协作且当前用户是团队成员：显示「成员」入口 */
   showMembers?: boolean;
@@ -56,6 +59,7 @@ export function RepoProjectView({
   systemVersionId,
   summary,
   canManage,
+  canManageShare,
   canChangeVisibility,
   showMembers,
   pushedAt,
@@ -134,7 +138,7 @@ export function RepoProjectView({
               </Link>
             </Button>
           ) : null}
-          {canManage ? (
+          {canManageShare ? (
             <>
               <Button
                 variant="secondary"
@@ -173,7 +177,7 @@ export function RepoProjectView({
         </div>
       </section>
 
-      {canManage ? (
+      {canManageShare ? (
         <VisitorLinkCard systemVersionId={systemVersionId} onManage={() => setShareOpen(true)} />
       ) : null}
 
@@ -184,14 +188,17 @@ export function RepoProjectView({
 
       <VersionsCard versions={versions} draft={draft} />
 
+      {canManageShare ? (
+        <ShareDialog
+          open={shareOpen}
+          version={{ id: systemVersionId, name: project.name }}
+          description="访客打开链接直接进入查看器，默认看线上版本，可切换查看所有已推送的版本"
+          onClose={() => setShareOpen(false)}
+        />
+      ) : null}
+
       {canManage ? (
         <>
-          <ShareDialog
-            open={shareOpen}
-            version={{ id: systemVersionId, name: project.name }}
-            description="访客打开链接直接进入查看器，默认看线上版本，可切换查看所有已推送的版本"
-            onClose={() => setShareOpen(false)}
-          />
           <DeleteProjectModal
             open={deleteOpen}
             target={{ id: project.id, name: project.name }}

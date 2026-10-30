@@ -9,7 +9,7 @@ import {
   type TeamRole,
 } from "@prd-lab/core/repo";
 import type { Session } from "@/lib/api/auth-guard";
-import { canEditProject } from "@/lib/api/owner-check";
+import { canEditProject, canManageProjectShares } from "@/lib/api/owner-check";
 import { errorResponse } from "@/lib/api/errors";
 
 /** 仓库服务层的业务错误 → 标准错误响应；其他异常原样抛出。 */
@@ -61,14 +61,14 @@ export async function requireReadableRepo(
   }
 }
 
-/** 建项目级分享链接：只给项目创建者（团队里即负责人）。 */
-export async function requireRepoShareOwner(
+/** 建项目级分享链接：创建者，或已开启团队协作项目里的负责人、管理员（`canManageProjectShares`）。 */
+export async function requireRepoShareManager(
   pid: string,
   session: Pick<Session, "userId">,
 ): Promise<RepoProject | Response> {
   const repo = await requireReadableRepo(pid, session);
   if (repo instanceof Response) return repo;
-  if (repo.ownerId !== session.userId) return errorResponse("not_owner");
+  if (!(await canManageProjectShares({ projectId: repo.id, ownerId: repo.ownerId }, session))) return errorResponse("not_owner");
   return repo;
 }
 

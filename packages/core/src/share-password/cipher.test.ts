@@ -78,6 +78,25 @@ describe("解不开一律返回 null，不抛错", () => {
     expect(openSharePassword(s, SHARE, 2)).toBeNull();
   });
 
+  it("base64url 写法不规范：末尾多一个字符、多出的位不为零、带填充 → null（合法密文本身能解开）", () => {
+    const s = sealed();
+    expect(openSharePassword(s, SHARE, 2)).toBe("secret-123");
+    const body = s.slice(3);
+    for (const extra of ["A", "Q", "_"]) {
+      expect(openSharePassword(`${s}${extra}`, SHARE, 2), `末尾加 ${extra}`).toBeNull();
+    }
+    // 最后一个字符换成同一组 6 位里高位相同、低位不同的写法：解出同样的字节，但不是规范编码
+    const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+    const rawLen = Buffer.from(body, "base64url").length;
+    const padBits = rawLen % 3 === 1 ? 4 : rawLen % 3 === 2 ? 2 : 0;
+    expect(padBits).toBeGreaterThan(0);
+    const last = alphabet.indexOf(body.slice(-1));
+    const sloppy = `v1.${body.slice(0, -1)}${alphabet[last | 1]}`;
+    expect(Buffer.from(sloppy.slice(3), "base64url")).toEqual(Buffer.from(body, "base64url"));
+    expect(openSharePassword(sloppy, SHARE, 2)).toBeNull();
+    expect(openSharePassword(`${s}==`, SHARE, 2)).toBeNull();
+  });
+
   it("格式不认识：没有前缀、别的前缀、非 base64url 字符、太短、空", () => {
     const s = sealed();
     expect(openSharePassword(s.slice(3), SHARE, 2)).toBeNull();

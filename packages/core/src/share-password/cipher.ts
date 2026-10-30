@@ -17,7 +17,6 @@ const FORMAT_PREFIX = "v1.";
 const KEY_BYTES = 32;
 const IV_BYTES = 12;
 const TAG_BYTES = 16;
-const BASE64URL = /^[A-Za-z0-9_-]+$/;
 
 let cachedKey: { secret: string; key: Buffer } | null = null;
 
@@ -49,10 +48,11 @@ export function sealSharePassword(password: string, shareId: string, passwordVer
 export function openSharePassword(sealed: string | null, shareId: string, passwordVersion: number): string | null {
   if (!sealed || !sealed.startsWith(FORMAT_PREFIX)) return null;
   const encoded = sealed.slice(FORMAT_PREFIX.length);
-  if (!BASE64URL.test(encoded)) return null;
+  const raw = Buffer.from(encoded, "base64url");
+  // 只认规范写法：Buffer 解码会跳过非法字符、容忍多余尾巴，重新编码对不上就不是本格式
+  if (raw.toString("base64url") !== encoded) return null;
   const secret = process.env.HMAC_SECRET;
   if (!secret) return null;
-  const raw = Buffer.from(encoded, "base64url");
   if (raw.length <= IV_BYTES + TAG_BYTES) return null;
   try {
     const decipher = createDecipheriv("aes-256-gcm", keyOf(secret), raw.subarray(0, IV_BYTES), { authTagLength: TAG_BYTES });

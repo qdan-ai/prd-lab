@@ -15,7 +15,7 @@ import type {
   TeamVersionRecord,
 } from "./team-contract";
 import { TeamError, validationError } from "./team-errors";
-import { noteClientFormat } from "./team-format";
+import { assertContentFormat, contentFormatForFiles, contentFormatForRecord, noteClientFormat } from "./team-format";
 import { runTeamOp } from "./team-idempotency";
 import { assertCommitMatches, verifyTeamFileTables } from "./team-init";
 import { teamFileList } from "./team-mr";
@@ -110,6 +110,8 @@ export async function sealLine(
   if (isMain && input.head === null) throw validationError("head_required");
   if (!isMain && (input.expectedRev !== null || input.head !== null)) throw validationError("patch_line_has_no_head");
 
+  const contentFormat = Math.max(contentFormatForFiles(v.files), contentFormatForFiles(v.guest.files), contentFormatForRecord(v.record), input.head ? contentFormatForFiles(input.head.files) : 1);
+  assertContentFormat(contentFormat, clientFormat);
   const sizes = await verifyTeamFileTables(projectId, [
     { key: v.key, files: v.files },
     ...(input.head ? [{ files: input.head.files }] : []),
@@ -234,7 +236,7 @@ export async function sealLine(
       await tx
         .delete(teamSealing)
         .where(and(eq(teamSealing.projectId, projectId), eq(teamSealing.line, line), eq(teamSealing.userId, userId)));
-      await noteClientFormat(projectId, clientFormat, tx);
+      await noteClientFormat(projectId, contentFormat, tx);
       await recordTeamEvent(tx, projectId, userId, TEAM_EVENT_VERSION_SEALED, { key: v.key, line, number: r.number });
 
       const version: TeamVersion = {
@@ -379,6 +381,8 @@ export async function putGuestDraft(
   input: GuestDraftPutRequest,
   clientFormat: number,
 ): Promise<TeamReply> {
+  const guestFormat = contentFormatForFiles(input.files);
+  assertContentFormat(guestFormat, clientFormat);
   const guest = await verifyPlainFiles(projectId, input.files, { discussions: "error_code" });
   const renderer = await guestRenderer(projectId, "guest-draft", guest.files, guest.sizes);
   const digest = contentDigest(guest.files);
@@ -448,7 +452,7 @@ export async function putGuestDraft(
       stateRev = await bumpStateRev(tx, locked, userId, now);
       await recordTeamEvent(tx, projectId, userId, "guest_draft_published", { key, rev: input.rev });
     }
-    await noteClientFormat(projectId, clientFormat, tx);
+    await noteClientFormat(projectId, guestFormat, tx);
     const [row] = await tx
       .select({ updatedAt: repoVersions.updatedAt })
       .from(repoVersions)

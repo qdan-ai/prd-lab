@@ -12,7 +12,7 @@ export async function GET(request: Request, { params }: Ctx) {
   const guard = await teamGuard(request, pid, { gated: true });
   if (guard instanceof Response) return guard;
   try {
-    return Response.json(await loadProjectSnapshotFiles(pid, sid));
+    return Response.json(await loadProjectSnapshotFiles(pid, sid, guard.format!));
   } catch (e) {
     return handleTeamError(e);
   }

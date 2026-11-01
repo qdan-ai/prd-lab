@@ -78,7 +78,7 @@ export async function putDiscussions(
       .insert(teamDiscussions)
       .values({ projectId: repo.id, authorId: userId, snapshotId, pushedAt: now })
       .onDuplicateKeyUpdate({ set: { snapshotId, pushedAt: now } });
-    await noteClientFormat(repo.id, clientFormat, tx);
+    await noteClientFormat(repo.id, 1, tx);
     await tx.insert(teamEvents).values({
       projectId: repo.id,
       actorId: userId,

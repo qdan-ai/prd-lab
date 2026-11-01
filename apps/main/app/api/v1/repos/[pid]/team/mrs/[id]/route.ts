@@ -10,5 +10,5 @@ export async function GET(request: Request, { params }: Ctx) {
   const { pid, id } = await params;
   const ctx = await teamGuard(request, pid);
   if (ctx instanceof Response) return ctx;
-  return teamReply(async () => ({ status: 200, body: { mr: await getMr(ctx.repo.id, ctx.repo.ownerId, id) } }));
+  return teamReply(async () => ({ status: 200, body: { mr: await getMr(ctx.repo.id, ctx.repo.ownerId, id, ctx.format!) } }));
 }

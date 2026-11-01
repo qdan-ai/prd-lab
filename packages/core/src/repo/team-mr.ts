@@ -4,7 +4,7 @@ import { db } from "../db/client";
 import { mergeRequests, teamLineHistory, teamLines, type MergeRequest } from "../db/schema";
 import type { MrDetail, MrItem, MrListResponse, MrSubmitRequest, MergeRenames } from "./team-contract";
 import { TeamError, validationError } from "./team-errors";
-import { noteClientFormat } from "./team-format";
+import { assertContentFormat, contentFormatForFiles } from "./team-format";
 import { runTeamOp } from "./team-idempotency";
 import { verifyTeamFileTables } from "./team-init";
 import { loadUserRefs, toMrSummary } from "./team-read";
@@ -29,6 +29,12 @@ export async function submitMr(
   input: MrSubmitRequest,
   clientFormat: number,
 ): Promise<TeamReply> {
+  const identity = input.docIdentity;
+  const identityFormat = identity && (identity.moves.length || identity.deleted.length || identity.added.length) ? 2 : 1;
+  const required = Math.max(identityFormat, contentFormatForFiles(input.files));
+  const contentFormat = input.contentFormat ?? 1;
+  if (contentFormat < required || contentFormat > 2) throw validationError("invalid_content_format");
+  assertContentFormat(contentFormat, clientFormat);
   const sizes = await verifyTeamFileTables(projectId, [{ files: input.files }]);
   return db.transaction(async (tx) => {
     const { state, ownerId } = await lockTeamWrite(tx, projectId, userId, "member", { clientFormat });
@@ -81,9 +87,10 @@ export async function submitMr(
         mergedRev: null,
         createdAt: new Date(),
         renumberMap: null,
+        docIdentity: input.docIdentity ?? null,
+        contentFormat,
       };
       await tx.insert(mergeRequests).values(row);
-      await noteClientFormat(projectId, clientFormat, tx);
       await recordTeamEvent(tx, projectId, userId, "mr_submitted", { mrId: row.id, seq: row.seq });
       const refs = await loadUserRefs(projectId, ownerId, [userId], tx);
       return { status: 201, body: { mr: toMrSummary(row, refs) } };
@@ -122,8 +129,9 @@ export async function listMrs(
  * 详情：摘要 + 说明、改动项、完整样子的快照、改名对照表、同一作者从同一台电脑交的、在它基于的 rev 之后（它之前）已合入的请求。
  * 同一作者在别的电脑交的不算（那台电脑的请求里没有这一台的改动，叠到出发点上会像改了回去）。
  */
-export async function getMr(projectId: string, ownerId: string, mrId: string): Promise<MrDetail> {
+export async function getMr(projectId: string, ownerId: string, mrId: string, clientFormat = 1): Promise<MrDetail> {
   const row = await findMr(db, projectId, mrId);
+  assertContentFormat(row.contentFormat, clientFormat);
   const priorWhere = [
     eq(mergeRequests.projectId, projectId),
     eq(mergeRequests.authorId, row.authorId),
@@ -138,6 +146,8 @@ export async function getMr(projectId: string, ownerId: string, mrId: string): P
       id: mergeRequests.id,
       seq: mergeRequests.seq,
       mergedRev: mergeRequests.mergedRev,
+      baseRev: mergeRequests.baseRev,
+      docIdentity: mergeRequests.docIdentity,
       renumberMap: mergeRequests.renumberMap,
     })
     .from(mergeRequests)
@@ -146,6 +156,8 @@ export async function getMr(projectId: string, ownerId: string, mrId: string): P
   const refs = await loadUserRefs(projectId, ownerId, [row.authorId, row.decidedBy]);
   return {
     ...toMrSummary(row, refs),
+    ...(row.docIdentity ? { docIdentity: row.docIdentity as NonNullable<MrDetail["docIdentity"]> } : {}),
+    contentFormat: row.contentFormat,
     note: row.note ?? "",
     items: (row.items as MrItem[] | null) ?? [],
     snapshotId: row.snapshotId,
@@ -154,6 +166,8 @@ export async function getMr(projectId: string, ownerId: string, mrId: string): P
       id: p.id,
       seq: p.seq,
       mergedRev: p.mergedRev!,
+      baseRev: p.baseRev,
+      ...(p.docIdentity ? { docIdentity: p.docIdentity as NonNullable<MrDetail["docIdentity"]> } : {}),
       renumberMap: (p.renumberMap as MergeRenames | null) ?? null,
     })),
   };

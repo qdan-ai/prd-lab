@@ -38,7 +38,7 @@ import {
   type UserRef,
 } from "./team-contract";
 import { TeamError, validationError } from "./team-errors";
-import { minClientFormatOf } from "./team-format";
+import { assertContentFormat, contentFormatForFiles, minClientFormatOf } from "./team-format";
 import { lockRepoState, loadSnapshotFiles, type Conn, type Tx } from "./team-snapshot";
 import type { TeamRole } from "./team-guard";
 import { lockTeamWrite } from "./team-write";
@@ -397,12 +397,16 @@ export async function loadTeamState(
     updatedAt: iso(l.updatedAt),
     updatedBy: userRef(refs, l.updatedBy ?? row.ownerId),
   }));
+  const historyIds = historyRows.flatMap(h => h.mrId ? [h.mrId] : []);
+  const historyMrs = historyIds.length ? await db.select({ id: mergeRequests.id, renumberMap: mergeRequests.renumberMap }).from(mergeRequests).where(inArray(mergeRequests.id, historyIds)) : [];
+  const identityByMr = new Map(historyMrs.map(m => [m.id, (m.renumberMap as { docIdentity?: LineHistoryEntry["docIdentity"] } | null)?.docIdentity]));
   const history: LineHistoryEntry[] = historyRows.map((h) => ({
     line: "main",
     rev: h.rev,
     reason: h.reason,
     snapshotId: h.snapshotId,
     mrId: h.mrId ?? null,
+    ...(h.mrId && identityByMr.get(h.mrId) ? { docIdentity: identityByMr.get(h.mrId)! } : {}),
     versionKey: h.versionKey ?? null,
     by: userRef(refs, h.byUserId ?? row.ownerId),
     at: iso(h.at),
@@ -426,13 +430,14 @@ export async function loadTeamState(
     if (!activeMemberIds.has(p.userId) && p.userId !== row.ownerId) continue;
     if (seenProgress.has(p.userId)) continue;
     seenProgress.add(p.userId);
-    const summary = (p.summary ?? {}) as { items?: string[]; total?: number };
+    const summary = (p.summary ?? {}) as { items?: string[]; total?: number; clientFormat?: number };
     progress.push({
       user: userRef(refs, p.userId),
       deviceId: p.deviceId,
       line: p.line as TeamState["progress"][number]["line"],
       baseRev: p.baseRev > 0 ? p.baseRev : null,
       changed: { items: summary.items ?? [], total: summary.total ?? 0 },
+      ...(summary.clientFormat ? { clientFormat: summary.clientFormat } : {}),
       pushedAt: iso(p.pushedAt),
     });
   }
@@ -445,6 +450,7 @@ export async function loadTeamState(
       baseRev: m.baseRev,
       mergedRev: m.mergedRev!,
       snapshotId: m.snapshotId,
+      ...(m.docIdentity ? { docIdentity: m.docIdentity as NonNullable<MyMergedMr["docIdentity"]> } : {}),
       renumberMap: (m.renumberMap ?? null) as MyMergedMr["renumberMap"],
       deviceId: m.deviceId,
     }));
@@ -455,6 +461,7 @@ export async function loadTeamState(
     teamSince: iso(teamSince),
     teamReadyAt: iso(teamReadyAt),
     minClientFormat: minClientFormatOf(st.teamClientFormat),
+    serverFormat: 2,
     stateRev: st.stateRev,
     lines,
     history,
@@ -587,6 +594,7 @@ export type RefreshInput = {
     line: string;
     baseRev: number | null;
     changed: { items: string[]; total: number };
+    clientFormat?: number;
   };
 };
 
@@ -621,7 +629,7 @@ async function upsertProgress(tx: Tx, projectId: string, userId: string, p: Refr
     deviceId: p.deviceId,
     line: p.line,
     baseRev: p.baseRev ?? 0,
-    summary: { items: p.changed.items, total: p.changed.total },
+    summary: { items: p.changed.items, total: p.changed.total, ...(p.clientFormat ? { clientFormat: p.clientFormat } : {}) },
     pushedAt: now,
   };
   await tx
@@ -641,6 +649,7 @@ async function upsertProgress(tx: Tx, projectId: string, userId: string, p: Refr
 export async function loadProjectSnapshotFiles(
   projectId: string,
   snapshotId: string,
+  clientFormat = 1,
 ): Promise<{ snapshotId: string; audience: "guest" | "team"; files: TeamListedFile[] }> {
   const rows = await db
     .select({ id: snapshots.id, audience: snapshots.audience })
@@ -651,6 +660,8 @@ export async function loadProjectSnapshotFiles(
   const snap = rows[0];
   if (!snap) throw new TeamError("not_found");
   const files = await loadSnapshotFiles(snapshotId);
+  const requests = await db.select({ contentFormat: mergeRequests.contentFormat }).from(mergeRequests).where(and(eq(mergeRequests.projectId, projectId), eq(mergeRequests.snapshotId, snapshotId)));
+  assertContentFormat(Math.max(contentFormatForFiles(Object.fromEntries(files.map(f => [f.path, true]))), ...requests.map(r => r.contentFormat), 1), clientFormat);
   return {
     snapshotId,
     audience: snap.audience,

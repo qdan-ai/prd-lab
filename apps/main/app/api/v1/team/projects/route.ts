@@ -12,5 +12,5 @@ export async function GET(request: Request) {
   if (!session) return errorResponse("unauthorized");
   const format = parseTeamFormat(request.headers.get(TEAM_FORMAT_HEADER));
   if (!format.ok) return validationResponse(format.reason);
-  return Response.json({ projects: await listMyTeamProjects(session.userId) });
+  return Response.json({ serverFormat: 2, projects: await listMyTeamProjects(session.userId) });
 }

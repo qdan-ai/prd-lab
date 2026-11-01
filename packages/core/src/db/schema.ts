@@ -489,6 +489,8 @@ export const mergeRequests = mysqlTable(
     createdAt: datetimeFsp("created_at").notNull().default(nowDefault()),
     // 合入时的改名对照表（元素号 → 块文件 / 便签文件名、状态号的原值与新值）；没有改名为空
     renumberMap: json("renumber_map"),
+    docIdentity: json("doc_identity"),
+    contentFormat: int("content_format").notNull().default(1),
   },
   (t) => [
     unique("merge_requests_project_seq_unique").on(t.projectId, t.seq),

@@ -108,6 +108,7 @@ export async function verifyPlainFiles(
 ): Promise<{ files: Array<{ path: string; sha256: string }>; sizes: Map<string, number> }> {
   const files = Object.entries(table).map(([path, f]) => ({ path, sha256: f.sha256 }));
   for (const f of files) {
+    if (f.path.startsWith("references/")) throw validationError("invalid_path", { path: f.path });
     const bad = checkRepoPath(f.path);
     if (bad?.code === "discussions_not_allowed") {
       // 访客草稿（接口 21）有专门的错误码；封版（接口 15）的错误清单里没有，按请求不合法回

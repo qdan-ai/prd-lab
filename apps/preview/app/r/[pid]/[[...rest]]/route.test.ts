@@ -22,7 +22,7 @@ vi.mock("@prd-lab/core/repo", async (importOriginal) => ({
   loadRepoProject: async (pid: string) => ({ id: pid, name: "项目", ownerId: "owner", visibility: h.visibility, versionId: "v-sys" }),
   lookupRepoKey: async () => ({ status: "ok", snapshotId: "snap-1" }),
   findSnapshotFile: async (_sid: string, path: string) =>
-    path === "missing.png" ? null : { s3Key: "k", contentType: path.endsWith(".html") ? "text/html; charset=utf-8" : "image/png" },
+    path === "missing.png" ? null : { s3Key: "k", contentType: path.endsWith(".html") || path.startsWith("card-attachments/files/") ? "text/html; charset=utf-8" : "image/png" },
   listSnapshotFiles: async () => [],
   getRepoShare: async () =>
     h.currentShareId ? { shareId: h.currentShareId, hasPassword: false, passwordVersion: 1, createdAt: new Date() } : null,
@@ -121,4 +121,13 @@ describe("/r/ 查看器页与「复制给 AI」只给出访客自己那条链接
     h.db = fakeDb([[{ id: "v-sys" }]]);
     expect((await get(["agent-prompt"], userToken())).status).toBe(200);
   });
+});
+
+
+it("冻结附件强制下载，不能在预览站同源执行 HTML", async () => {
+  const res = await get(["v", KEY, "card-attachments", "files", "a".repeat(64)], shareToken("share-1"));
+  expect(res.status).toBe(200);
+  expect(res.headers.get("Content-Type")).toBe("application/octet-stream");
+  expect(res.headers.get("Content-Disposition")).toBe("attachment");
+  expect(res.headers.get("X-Content-Type-Options")).toBe("nosniff");
 });

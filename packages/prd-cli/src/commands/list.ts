@@ -2,6 +2,7 @@ import type { CAC } from "cac";
 import { API } from "../lib/api-paths";
 import { readClientOrExit } from "../lib/client";
 import { outputError, outputResult, type OutputOptions } from "../lib/output";
+import { printCollabVersions, renderCollabProjectLine } from "./collab";
 
 interface SwitcherVersion {
   id: string;
@@ -22,6 +23,8 @@ interface SwitcherProject {
   id: string;
   name: string;
   visibility: "team" | "private";
+  /** upload | repo | collab；旧主站没有此字段 */
+  kind?: string;
   ownedByMe: boolean;
   versions: SwitcherVersion[];
 }
@@ -54,7 +57,7 @@ export function registerListCommands(cli: CAC): void {
     .option("--json", "输出单行 JSON")
     .action(async (opts: OutputOptions) => {
       const client = readClientOrExit();
-      const res = await client.get<SwitcherProject[]>(API.projectsSwitcher);
+      const res = await client.get<SwitcherProject[]>(API.projectsSwitcherWithCollab);
       if (res.status !== 200 || !res.data) {
         outputError({ status: res.status, ...res.error }, opts);
       }
@@ -62,6 +65,7 @@ export function registerListCommands(cli: CAC): void {
         if (rows.length === 0) return "(无可见项目)";
         return rows
           .map((p) => {
+            if (p.kind === "collab") return renderCollabProjectLine(p);
             const vis = p.visibility === "team" ? "团队" : "私有";
             const mine = p.ownedByMe ? " · 我建" : "";
             const versions = p.versions.length
@@ -85,6 +89,11 @@ export function registerListCommands(cli: CAC): void {
     .action(async (pid: string, opts: OutputOptions) => {
       const client = readClientOrExit();
       const res = await client.get<VersionRow[]>(API.projectVersions(pid));
+      // 协同项目：旧接口回 collab_requires_new_client（不做任何改动），改列版本卡
+      if (res.status === 409 && res.error?.error_code === "collab_requires_new_client") {
+        await printCollabVersions(client, pid, opts);
+        return;
+      }
       if (res.status !== 200 || !res.data) {
         outputError({ status: res.status, ...res.error }, opts);
       }

@@ -14,6 +14,7 @@ COPY packages/core/package.json packages/core/
 COPY packages/prd-cli/package.json packages/prd-cli/
 COPY packages/renderer-pm-canvas/package.json packages/renderer-pm-canvas/
 COPY packages/renderer-html-canvas/package.json packages/renderer-html-canvas/
+COPY apps/git-gateway/package.json apps/git-gateway/
 RUN pnpm install --frozen-lockfile
 
 # --- Stage 2: 构建 renderer 包（产出 dist + dist-node，apps/preview 运行时读取）→ main + preview ---
@@ -35,5 +36,15 @@ RUN pnpm --filter @prd-lab/preview build
 # --- Stage 3: 运行时 ---
 FROM base AS runner
 ENV NODE_ENV=production
+# 协同项目 git-gateway（设计 T1 / D2）：用镜像自带的 Git（含 git http-backend），版本随镜像固定。
+# Alpine 的 http-backend 可能拆在 git-daemon 子包里，两个都装，并在构建期确认可用。
+RUN apk add --no-cache git git-daemon \
+ && test -x "$(git --exec-path)/git-http-backend"
 COPY --from=builder /app ./
-# 端口与 CMD 由 docker-compose 决定（main 用 3000、preview 用 3001）
+# gateway 以 node 用户运行（docker-compose.prod.yml 的 git-gateway 服务）：
+#   - 钩子目录归 root、对 node 只读（core.hooksPath 指向这里，客户端与运行进程都改不了）；
+#   - Git 数据卷挂载点预先建好并归 node，命名卷首次挂载时沿用此属主。
+RUN chmod -R a-w /app/apps/git-gateway/hooks \
+ && mkdir -p /var/lib/prd-git \
+ && chown node:node /var/lib/prd-git
+# 端口与 CMD 由 docker-compose 决定（main 用 3000、preview 用 3001、git-gateway 用 3100）

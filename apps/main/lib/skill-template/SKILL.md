@@ -1,6 +1,6 @@
 ---
 name: prd-publish
-description: PRD-Lab 工作台的操作助手。用户在 Claude Code 里说要把当前 demo / 原型 / 设计稿 / 项目目录发到 PRD-Lab、推送给老板看、生成分享链接，或要在 PRD-Lab 里建项目 / 建方案 / 改名 / 归档 / 删除，或要查看上次的版本历史 / 方案版本时间轴 / 项目改动记录时使用此 skill。触发关键词包括：发版、推送、上传、发到 PRD-Lab、推到 PRD-Lab、给老板看、分享给老板、拿分享链接、PRD-Lab 新建、PRD-Lab 建项目、PRD-Lab 创建项目、建个项目、建方案、改名、重命名、归档、删除项目、看历史、上次那版怎么改的、有哪些版本、看版本时间轴、PRD-Lab。
+description: PRD-Lab 工作台的操作助手。用户在 Claude Code 里说要把当前 demo / 原型 / 设计稿 / 项目目录发到 PRD-Lab、推送给老板看、生成分享链接，或要在 PRD-Lab 里建项目 / 建方案 / 改名 / 归档 / 删除，或要查看上次的版本历史 / 方案版本时间轴 / 项目改动记录时使用此 skill。触发关键词包括：发版、推送、上传、发到 PRD-Lab、推到 PRD-Lab、给老板看、分享给老板、拿分享链接、PRD-Lab 新建、PRD-Lab 建项目、PRD-Lab 创建项目、建个项目、建方案、改名、重命名、归档、删除项目、看历史、上次那版怎么改的、有哪些版本、看版本时间轴、PRD-Lab。协同项目触发词：提交方案、申请定稿、审核、拉取定稿、新建版本、协同项目。
 ---
 
 # PRD-Lab 发版与查询助手
@@ -32,13 +32,19 @@ prd doctor
 
 ## 意图分诊
 
-doctor 通过后，按用户原话路由：
+doctor 通过后，**第一步先判断项目类型**：
+
+- 工作目录 `.prdrc.json` 里有 `"kind": "collab"`，或 doctor 输出含 `协同项目`，或用户点名的项目在 `prd list projects --json` 里 `kind` 为 `collab` → 协同项目，走**工作流 D**
+- 其他（没有 `.prdrc.json`、`.prdrc.json` 没有 `kind`、`kind` 为 `upload` / `repo`）→ 旧项目，按下表走原工作流 A / B / C
+
+然后按用户原话路由：
 
 | 用户说什么 | 走哪条工作流 |
 |---|---|
 | "推到 / 发到 / 上传到 / 发版 / 给老板看 / 拿分享链接" | 工作流 A：发版三连 |
 | "上次 / 历史 / 有哪些版本 / 怎么改的 / 看时间轴" | 工作流 B：查询回溯 |
 | "建项目 / 新建项目 / 创建项目 / 建方案 / 新建方案 / 改名 / 重命名 / 归档 / 删除" | 工作流 C：项目管理 |
+| "提交方案 / 申请定稿 / 撤回申请 / 审核 / 通过 / 退回 / 拉取定稿 / 新建版本 / 修订 / 协同项目"，或项目类型是协同项目 | 工作流 D：协同项目 |
 
 ---
 
@@ -321,6 +327,114 @@ prd snapshot archive <sid> --yes
 
 ---
 
+## 工作流 D：协同项目
+
+协同项目（`kind` 为 `collab`）用 Git 管理资料：每个**版本**只有一个作者，作者把修改**提交**到自己的版本；做完**申请定稿**，由**项目创建者**审核，通过后成为**正式内容**。命令仍是 `prd`，CLI 按项目类型自动分派。
+
+> 前提：本机装有 git（`git --version` 能输出版本）。Git 凭证由 `prd` 自动提供（`prd auth git-credential`），**不要**把令牌写进远端地址或任何文件。
+
+### D-1 · 提交方案（"把方案提交上去"）
+
+**步骤 1 · 关联项目**
+
+- `.prdrc.json` 有 `"kind": "collab"` → 已关联，进步骤 2
+- 否则跑 `prd list projects --json`，把 `kind` 为 `collab` 的项目列给用户选；都不合适 → 问用户要不要新建（见 D-4）
+- 当前目录还不是 Git 仓库时：
+  - 新目录 / 空目录：`prd pull <目录> --project <项目ID> --json` 先取出正式内容
+  - 已有资料的目录：先 `git init`，步骤 4 推送时带 `--project <项目ID>`（首次接入会自动合并平台的初始提交）
+
+**步骤 2 · 确认版本**
+
+```bash
+prd list versions <项目ID> --json
+```
+
+找 `author` 是当前用户、`state` 为 `draft` 的版本：
+
+- **一个都没有** → 依次问用户：版本名称、编号（如 `V1.3`）、目标、描述（每条一行，可带"新增 / 调整 / 修复"），然后新建：
+
+  ```bash
+  prd version create <项目ID> "<名称>" --number <编号> --goal "<目标>" --description "<描述>" --json
+  ```
+
+- **有多个** → 列出编号和名称让用户选，步骤 4 带 `--version <编号>`（选过一次会记在 `.prdrc.json`，之后不用再带）
+- 版本是 `pending`（待审核）→ 告诉用户"这个版本已申请定稿，要改得先撤回"，用户同意后 `prd version withdraw <版本ID> --json`
+- 版本是 `finalizing`（定稿处理中）→ 告诉用户稍后再试，停下
+
+**步骤 3 · 提交说明**
+
+用户原话里说了改了什么就直接用，否则问一句"这次改了什么？"
+
+**步骤 4 · 推送**
+
+```bash
+prd push --json --change-note "<提交说明>" [--project <项目ID>] [--version <编号>]
+```
+
+- 有未存档的修改会先提交；版本落后于目标线（正式内容更新了）会先同步再推送
+- 返回 `error_code: merge_conflict` → 把 `details.files` 列给用户，请他在这些文件里解决冲突后 `git add` + `git commit`，再跟你说"提交"。**不要替用户挑冲突内容**
+- 其他错误见本节末尾的表
+
+**步骤 5 · 回复用户**
+
+```
+✓ 已提交到版本 <编号>「<名称>」（草稿），提交 <commit 前 12 位>。
+做完后跟我说"申请定稿"。
+```
+
+### D-2 · 申请定稿 / 撤回
+
+1. 先帮用户把版本描述重新总结一遍：无序列表，每条标"新增 / 调整 / 修复"，去重，不要在旧描述后面再追加一份；给用户确认
+2. 申请：
+
+   ```bash
+   prd version submit <版本ID> --description "<最终描述，每条一行>" --json
+   ```
+
+   - `result: pending` → 已进入待审核，等项目创建者审核。返回里有 `indexReport.problems` 时逐条转述：通过审核时项目索引（根目录 `AGENTS.md` 的项目索引专节）不合格会被退回，建议补好后再 `prd push` 一次
+   - `result: final` → 这是项目创建者自己的版本，已直接定稿
+   - `behind_target` → 正式内容已更新，先按 D-1 推送一次（会自动同步），再申请
+3. 撤回申请：`prd version withdraw <版本ID> --json`
+
+### D-3 · 审核（仅项目创建者）
+
+1. `prd list versions <项目ID> --json`，找 `state` 为 `pending` 的版本，把编号、名称、描述给用户看
+2. 通过：先复述"通过后它会成为正式内容并打上定稿标签"，用户确认后：
+
+   ```bash
+   prd version approve <版本ID> --json
+   ```
+
+   返回 `result: executing` 表示定稿还在处理，稍后再 `prd list versions` 看结果
+3. 退回：问清原因后 `prd version return <版本ID> --reason "<原因>" --json`
+
+### D-4 · 拉取定稿 / 新建项目 / 修订 / 分享
+
+| 用户要做什么 | 命令 |
+|---|---|
+| 拉取正式内容到本机 | 项目目录内 `prd pull --json`；新目录 `prd pull <目录> --project <项目ID> --json` |
+| 新建协同项目 | `prd project create "<名称>" --type collab [--visibility team] --json`（当前目录是 Git 仓库时会顺带配置远端） |
+| 修订已定稿的版本 | `prd version create <项目ID> "<名称>" --revision-of <定稿版本ID> --json`（编号默认 `V1.3.1` 这类） |
+| 分享（项目级，一个项目一条链接） | 先 `prd share list <项目ID> --json`，没有再 `prd share create <项目ID> --json`；在项目目录内可省略项目 ID |
+
+### D 的错误码
+
+| error_code | 给用户的话 + 你接下来做什么 |
+|---|---|
+| `collab_requires_new_client` | 本机 `prd` 太旧，不认识协同项目。请用户回主站"接入 AI 工具"页重新安装 CLI |
+| `collab_project_required` | 当前目录没关联协同项目：按 D-1 步骤 1，从 `details.candidates` 让用户选 |
+| `no_draft_version` | 用户在该项目还没有草稿版本：按 D-1 步骤 2 新建 |
+| `multiple_draft_versions` | 从 `details.candidates` 让用户选，重发时带 `--version <编号>` |
+| `version_pending` / `version_finalizing` / `version_not_draft` | 按 D-1 步骤 2 的说明处理（定稿后的版本要改请新增修订） |
+| `change_note_required` | 问一句提交说明后重发 |
+| `merge_conflict` | 见 D-1 步骤 4 |
+| `behind_target` | 先推送一次（自动同步），再申请定稿 |
+| `not_member` / `forbidden_role` | 不是项目成员、不是版本作者，或不是项目创建者（审核）：告诉用户找项目负责人 |
+| `not_git_repo` | 见 D-1 步骤 1 |
+| `unsupported_project_kind` | 这是旧项目：改走工作流 A / B / C |
+
+---
+
 ## 错误码处理
 
 CLI 失败时 stdout/stderr 里会有 `HTTP <status> <error_code>` 字样。按下表给用户人话：
@@ -352,3 +466,4 @@ CLI 失败时 stdout/stderr 里会有 `HTTP <status> <error_code>` 字样。按�
 6. **不要跑 `prd push` 而不确认 `.prdrc.json` 存在 / 显式传 `--project --version`**——push 会进交互 readline 模式让你卡死。
 7. **不要漏选 renderer**。push 前按目录特征判别该传 `html-canvas`、`pm-canvas` 还是 `default` 并显式 `--renderer`；漏传落到 `default`，画板会上传失败或只当普通页面打开，布局、锚点与 docs 文档都不会被解析。
 8. **不要为了拿链接随手 `--rotate`**。`--rotate` 会作废方案已有的链接，已经发出去的人会打不开。拿链接一律先 `prd share list`；只有用户明确要换链接 / 换密码，并在你复述"旧链接会失效"后确认，才用 `--rotate`。
+9. **协同项目不要绕开 prd 直接 `git push` 到 main、维护线或别人的版本**，也不要把令牌写进远端地址；推送一律 `prd push`（只推到自己的版本），定稿只走 `prd version submit` / `approve`。合并冲突交给用户确认，不要替用户挑冲突内容。

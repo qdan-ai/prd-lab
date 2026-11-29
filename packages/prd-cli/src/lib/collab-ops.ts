@@ -1,0 +1,483 @@
+import { existsSync, mkdirSync, realpathSync } from "node:fs";
+import { resolve } from "node:path";
+import type { ApiClient } from "./api-client";
+import {
+  COLLAB_API,
+  CollabOpError,
+  MAIN_REF,
+  STATE_LABEL,
+  fail,
+  flatCards,
+  getCollabProject,
+  getCollabVersion,
+  getMe,
+  listCollabProjects,
+  listCollabVersions,
+  versionBranchRef,
+  type ActionResponse,
+  type CollabProject,
+  type CollabVersionCard,
+  type VersionDetailResponse,
+} from "./collab-api";
+import { readCollabRc, writeCollabRc, type CollabRc } from "./collab-rc";
+import {
+  configureCredentialHelper,
+  credentialArgs,
+  excludeLocally,
+  git,
+  gitOk,
+  headOid,
+  isAncestor,
+  isDirty,
+  isRootOnly,
+  listRemotes,
+  remoteUrl,
+  repoRoot,
+  revParse,
+} from "./git";
+import { readProjectRc } from "./rc";
+
+/**
+ * 协同项目在本机的动作（设计 T8 / P4），CLI 子命令与 `prd mcp` 共用。
+ * 失败一律抛 {@link CollabOpError}，由调用方决定输出与退出码；不读写旧项目的任何状态。
+ */
+
+export type Log = (msg: string) => void;
+/** 交互式选择/输入；非交互场景不传，需要时直接报错并给出候选。 */
+export type Ask = (question: string, choices?: string[]) => Promise<string>;
+
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+
+export const UNSUPPORTED_MESSAGE = "此类项目不支持该命令（只用于协同项目），项目状态未做任何改动";
+
+export function unsupported(): CollabOpError {
+  return new CollabOpError(400, "unsupported_project_kind", UNSUPPORTED_MESSAGE);
+}
+
+/** vid 不是协同版本时：若它是旧项目的方案则提示不支持，否则按不存在处理（只读，不改任何状态）。 */
+export async function requireCollabVersion(client: ApiClient, vid: string) {
+  const detail = await getCollabVersion(client, vid);
+  if (detail) return detail;
+  const legacy = await client.get(`/api/v1/versions/${vid}`);
+  if (legacy.status === 200) throw unsupported();
+  throw new CollabOpError(404, "not_found", `没有找到协同版本 ${vid}`);
+}
+
+function projectSummary(p: CollabProject) {
+  return { id: p.id, name: p.name, myRole: p.myRole };
+}
+
+/** 定位协同项目：--project（ID 或名称）> 工作目录 .prdrc.json。 */
+export async function resolveCollabProject(client: ApiClient, cwd: string, projectArg?: string): Promise<CollabProject> {
+  if (projectArg) {
+    if (UUID_RE.test(projectArg)) {
+      const p = await getCollabProject(client, projectArg);
+      if (p) return p;
+      throw new CollabOpError(404, "not_found", `没有找到协同项目 ${projectArg}`);
+    }
+    const list = await listCollabProjects(client);
+    const hit = list.filter((p) => p.name === projectArg);
+    if (hit.length === 1) return hit[0]!;
+    if (hit.length > 1) {
+      throw new CollabOpError(409, "ambiguous_project", `有多个名为「${projectArg}」的协同项目，请改传项目 ID`, {
+        candidates: hit.map(projectSummary),
+      });
+    }
+    throw new CollabOpError(404, "not_found", `没有找到协同项目「${projectArg}」`);
+  }
+  const rc = readCollabRc(cwd);
+  if (rc) {
+    const p = await getCollabProject(client, rc.projectId);
+    if (p) return p;
+    throw new CollabOpError(404, "not_found", `.prdrc.json 关联的协同项目 ${rc.projectId} 不存在或你已无权访问`);
+  }
+  let candidates: ReturnType<typeof projectSummary>[] = [];
+  try {
+    candidates = (await listCollabProjects(client)).filter((p) => p.myRole !== null).map(projectSummary);
+  } catch {
+    // 列表拿不到时只给提示
+  }
+  throw new CollabOpError(
+    400,
+    "collab_project_required",
+    "当前目录未关联协同项目：传 --project <项目ID或名称>，或先 prd pull --project <项目ID> 拉取，或 prd project create <名称> --type collab 新建",
+    { candidates },
+  );
+}
+
+function requireMember(p: CollabProject): void {
+  if (p.myRole === null) throw new CollabOpError(403, "not_member", "你不是该协同项目的成员，不能拉取或推送");
+  if (p.repoStatus !== "ready") throw new CollabOpError(409, "repo_not_ready", "协同项目还没有初始化完成，请稍后再试");
+}
+
+function cardSummary(c: CollabVersionCard) {
+  return { id: c.id, number: c.number, name: c.name, state: c.state, author: c.author.name, behindTarget: c.behindTarget };
+}
+
+/** P4 第 2–4 步：定位本次推送的版本，并检查状态。 */
+export async function resolveDraftVersion(
+  client: ApiClient,
+  project: CollabProject,
+  me: { id: string },
+  opts: { cwd: string; versionArg?: string; ask?: Ask },
+): Promise<CollabVersionCard> {
+  const cards = flatCards(await listCollabVersions(client, project.id, true));
+  let card: CollabVersionCard | undefined;
+  if (opts.versionArg) {
+    const arg = opts.versionArg;
+    card = UUID_RE.test(arg) ? cards.find((c) => c.id === arg) : cards.find((c) => c.number.toLowerCase() === arg.toLowerCase());
+    if (!card) throw new CollabOpError(404, "not_found", `项目里没有版本 ${arg}`);
+  } else {
+    const rc = readCollabRc(opts.cwd);
+    if (rc?.projectId === project.id && rc.versionId) card = cards.find((c) => c.id === rc.versionId);
+    if (!card) {
+      const drafts = cards.filter((c) => c.author.id === me.id && c.state === "draft");
+      if (drafts.length === 0) {
+        throw new CollabOpError(
+          409,
+          "no_draft_version",
+          `你在该项目还没有草稿版本：先新建版本，例如 prd version create ${project.id} "<名称>" --number <编号> --goal "<目标>" --description "<描述>"`,
+          { mine: cards.filter((c) => c.author.id === me.id).map(cardSummary) },
+        );
+      }
+      if (drafts.length === 1) card = drafts[0];
+      else if (opts.ask) {
+        const picked = await opts.ask(
+          "你有多个草稿版本，选一个（输入编号）",
+          drafts.map((d) => `${d.number}  ${d.name}`),
+        );
+        card = drafts.find((d) => d.number.toLowerCase() === picked.trim().toLowerCase() || d.id === picked.trim());
+        if (!card) throw new CollabOpError(400, "validation_error", `没有编号为 ${picked} 的草稿版本`);
+      } else {
+        throw new CollabOpError(409, "multiple_draft_versions", "你有多个草稿版本，请用 --version <编号或版本ID> 选一个（选过后记在 .prdrc.json）", {
+          candidates: drafts.map(cardSummary),
+        });
+      }
+    }
+  }
+  if (!card) throw new CollabOpError(404, "not_found", "没有找到要推送的版本");
+  if (card.author.id !== me.id) throw new CollabOpError(403, "forbidden_role", `版本 ${card.number} 不是你的，只有版本作者可以推送`);
+  if (card.state === "pending") {
+    throw new CollabOpError(409, "version_pending", `版本 ${card.number} 已申请定稿，撤回后再改：prd version withdraw ${card.id}`);
+  }
+  if (card.state === "finalizing") throw new CollabOpError(409, "version_finalizing", `版本 ${card.number} 正在定稿处理中，请稍后再试`);
+  if (card.state !== "draft") {
+    throw new CollabOpError(409, "version_not_draft", `版本 ${card.number} 已${STATE_LABEL[card.state]}，不能再推送${card.state === "final" ? "；要改请新增修订" : ""}`);
+  }
+  return card;
+}
+
+function gitUrlFor(endpoint: string, pid: string): string {
+  return `${endpoint.replace(/\/+$/, "")}/git/${pid}.git`;
+}
+
+function originOf(url: string): string {
+  return new URL(url).origin;
+}
+
+/** 在仓库里配置指向本项目的远端与凭证助手；返回远端名。 */
+export function ensureRemote(cwd: string, endpoint: string, project: CollabProject, rc: CollabRc | null): string {
+  const url = gitUrlFor(endpoint, project.id);
+  const remotes = listRemotes(cwd);
+  let name: string | undefined;
+  if (rc?.projectId === project.id && rc.gitRemote && remotes.includes(rc.gitRemote)) name = rc.gitRemote;
+  if (!name) name = remotes.find((r) => remoteUrl(cwd, r) === url);
+  if (!name) {
+    name = ["origin", "prd", "prd-lab"].find((n) => !remotes.includes(n)) ?? `prd-${project.id.slice(0, 8)}`;
+    gitOk(cwd, ["remote", "add", name, url]);
+  } else if (remoteUrl(cwd, name) !== url) {
+    gitOk(cwd, ["remote", "set-url", name, url]);
+  }
+  configureCredentialHelper(cwd, originOf(url));
+  excludeLocally(cwd, ".prdrc.json");
+  return name;
+}
+
+function trackingRef(remote: string, ref: string): string {
+  return `refs/remotes/${remote}/${ref.replace(/^refs\/heads\//, "")}`;
+}
+
+function networkError(action: string, r: { stderr: string; stdout: string }): CollabOpError {
+  const text = (r.stderr || r.stdout).trim();
+  if (/401|Authentication failed|could not read Username/i.test(text)) {
+    return new CollabOpError(401, "unauthorized", `${action}失败：令牌无效或已撤销，请运行 prd login 重新授权。\n${text}`);
+  }
+  return new CollabOpError(502, "git_failed", `${action}失败：${text}`);
+}
+
+/** 取远端引用到本地跟踪引用；远端不存在的引用（例如还没创建的维护线）返回 null。 */
+export function fetchRefs(cwd: string, remote: string, origin: string, refs: string[]): Map<string, string | null> {
+  const ls = git(cwd, [...credentialArgs(origin), "ls-remote", remote, ...refs]);
+  if (ls.code !== 0) throw networkError("读取远端", ls);
+  const present = new Set(
+    ls.stdout
+      .split("\n")
+      .map((l) => l.split("\t")[1])
+      .filter(Boolean),
+  );
+  const want = refs.filter((r) => present.has(r));
+  if (want.length > 0) {
+    const r = git(cwd, [...credentialArgs(origin), "fetch", "--no-tags", "-q", remote, ...want.map((x) => `+${x}:${trackingRef(remote, x)}`)]);
+    if (r.code !== 0) throw networkError("拉取", r);
+  }
+  return new Map(refs.map((x) => [x, present.has(x) ? revParse(cwd, trackingRef(remote, x)) : null]));
+}
+
+export type MergeOutcome = "up-to-date" | "fast-forward" | "merged" | "initialized";
+
+/** 把 oid 合入当前 HEAD。目标线只有平台初始提交且与本地历史无关时，自动 --allow-unrelated-histories（设计 T2）。 */
+export function mergeIntoHead(cwd: string, oid: string, label: string): MergeOutcome {
+  const head = headOid(cwd);
+  if (!head) {
+    const branch = git(cwd, ["symbolic-ref", "--short", "HEAD"]).stdout.trim() || "main";
+    const r = git(cwd, ["checkout", "-q", "-B", branch, oid]);
+    if (r.code !== 0) {
+      throw new CollabOpError(409, "checkout_failed", `取出${label}失败（目录里可能有同名未跟踪文件）：${r.stderr.trim()}`);
+    }
+    return "initialized";
+  }
+  if (isAncestor(cwd, oid, head)) return "up-to-date";
+  if (isAncestor(cwd, head, oid)) {
+    gitOk(cwd, ["merge", "-q", "--ff-only", oid]);
+    return "fast-forward";
+  }
+  const related = git(cwd, ["merge-base", head, oid]).code === 0;
+  const args = ["merge", "-q", "--no-edit", "-m", `同步${label}`];
+  if (!related) {
+    if (!isRootOnly(cwd, oid)) {
+      throw new CollabOpError(
+        409,
+        "unrelated_histories",
+        `本地仓库与项目历史无关，且${label}已有定稿内容，不能自动合并。请在新目录 prd pull 后把资料拷入再推送`,
+      );
+    }
+    args.push("--allow-unrelated-histories");
+  }
+  const r = git(cwd, [...args, oid]);
+  if (r.code !== 0) {
+    const conflicted = git(cwd, ["diff", "--name-only", "--diff-filter=U"]).stdout.split("\n").filter(Boolean);
+    if (conflicted.length > 0) {
+      throw new CollabOpError(
+        409,
+        "merge_conflict",
+        `同步${label}时有冲突：请解决冲突文件后 git add 并 git commit，再运行 prd push`,
+        { files: conflicted },
+      );
+    }
+    throw new CollabOpError(409, "merge_failed", `同步${label}失败：${(r.stderr || r.stdout).trim()}`);
+  }
+  return "merged";
+}
+
+function targetLabel(targetRef: string): string {
+  return targetRef === MAIN_REF ? "正式内容" : "维护线";
+}
+
+function requireRepo(cwd: string, hint: string): void {
+  if (!repoRoot(cwd)) throw new CollabOpError(400, "not_git_repo", `当前目录不是 Git 仓库：${hint}`);
+}
+
+export interface CollabPushOptions {
+  cwd: string;
+  projectArg?: string;
+  versionArg?: string;
+  changeNote?: string;
+  autoNote?: boolean;
+  ask?: Ask;
+  log: Log;
+}
+
+export interface CollabPushResult {
+  kind: "collab";
+  projectId: string;
+  projectName: string;
+  versionId: string;
+  number: string;
+  versionName: string;
+  state: string;
+  targetRef: string;
+  commit: string;
+  committed: boolean;
+  synced: MergeOutcome;
+  changeNote: string | null;
+}
+
+/** `prd push`（协同项目）：有未存档修改先提交 → 必要时同步目标线 → 推送到自己的版本分支（P4）。 */
+export async function collabPush(client: ApiClient, o: CollabPushOptions): Promise<CollabPushResult> {
+  requireRepo(o.cwd, "已有资料目录先 git init 再 prd push；新目录可先 prd pull --project <项目ID> 拉取正式内容");
+  const project = await resolveCollabProject(client, o.cwd, o.projectArg);
+  requireMember(project);
+  const me = await getMe(client);
+  const card = await resolveDraftVersion(client, project, me, { cwd: o.cwd, versionArg: o.versionArg, ask: o.ask });
+  const rc = readCollabRc(o.cwd);
+  const remote = ensureRemote(o.cwd, client.endpoint, project, rc);
+  writeCollabRc(o.cwd, {
+    kind: "collab",
+    projectId: project.id,
+    collabProject: project.name,
+    versionId: card.id,
+    versionNumber: card.number,
+    gitRemote: remote,
+    endpoint: client.endpoint,
+  });
+
+  let committed = false;
+  let note: string | null = null;
+  if (isDirty(o.cwd)) {
+    note = o.changeNote ?? (o.autoNote ? `auto:${new Date().toISOString()}` : null);
+    if (!note && o.ask) note = (await o.ask("提交说明（这次改了什么）")).trim() || null;
+    if (!note) throw new CollabOpError(400, "change_note_required", "有未存档的修改：用 --change-note 写一句提交说明（或加 --auto-note）");
+    gitOk(o.cwd, ["add", "-A"]);
+    const c = git(o.cwd, ["commit", "-q", "-m", note]);
+    if (c.code !== 0) throw new CollabOpError(409, "git_failed", `存档失败：${(c.stderr || c.stdout).trim()}`);
+    committed = true;
+    o.log(`[prd] 已存档本地修改：${note}`);
+  }
+  if (!headOid(o.cwd)) throw new CollabOpError(400, "nothing_to_push", "当前目录还没有任何内容可推送");
+
+  const detail = await requireCollabVersion(client, card.id);
+  const branch = versionBranchRef(card.id);
+  const origin = new URL(gitUrlFor(client.endpoint, project.id)).origin;
+  const fetched = fetchRefs(o.cwd, remote, origin, [detail.targetRef, branch]);
+
+  let synced: MergeOutcome = "up-to-date";
+  const target = fetched.get(detail.targetRef);
+  if (target) {
+    synced = mergeIntoHead(o.cwd, target, targetLabel(detail.targetRef));
+    if (synced !== "up-to-date") o.log(`[prd] 已同步${targetLabel(detail.targetRef)}最新内容`);
+  }
+  // 版本分支上可能有在别的机器推过的提交：先合进来，避免覆盖
+  const remoteHead = fetched.get(branch);
+  if (remoteHead && !isAncestor(o.cwd, remoteHead, headOid(o.cwd)!)) mergeIntoHead(o.cwd, remoteHead, "版本已上传的内容");
+
+  const push = git(o.cwd, [...credentialArgs(origin), "push", "-q", remote, `HEAD:${branch}`]);
+  if (push.code !== 0) {
+    const text = (push.stderr || push.stdout).trim();
+    if (/401|Authentication failed|could not read Username/i.test(text)) throw networkError("推送", push);
+    throw new CollabOpError(409, "push_rejected", `推送被拒绝：${text}`);
+  }
+  const commit = headOid(o.cwd)!;
+  const after = await requireCollabVersion(client, card.id);
+  return {
+    kind: "collab",
+    projectId: project.id,
+    projectName: project.name,
+    versionId: card.id,
+    number: card.number,
+    versionName: card.name,
+    state: after.version.state,
+    targetRef: detail.targetRef,
+    commit,
+    committed,
+    synced,
+    changeNote: note,
+  };
+}
+
+export interface CollabPullOptions {
+  cwd: string;
+  projectArg?: string;
+  versionArg?: string;
+  log: Log;
+}
+
+export interface CollabPullResult {
+  kind: "collab";
+  projectId: string;
+  projectName: string;
+  dir: string;
+  versionId: string | null;
+  targetRef: string;
+  commit: string | null;
+  outcome: MergeOutcome | "no-target";
+}
+
+/**
+ * `prd pull`（协同项目）：目录还不是本项目仓库时取出正式内容；否则把当前版本目标线的最新内容合入（冲突交给用户）。
+ * 旧项目目录（.prdrc.json 是普通项目）直接提示不支持。
+ */
+export async function collabPull(client: ApiClient, o: CollabPullOptions): Promise<CollabPullResult> {
+  if (!o.projectArg && !readCollabRc(o.cwd) && readProjectRc(o.cwd)) throw unsupported();
+  const project = await resolveCollabProject(client, o.cwd, o.projectArg);
+  requireMember(project);
+  if (!existsSync(o.cwd)) mkdirSync(o.cwd, { recursive: true });
+  // 目录不在任何仓库里，或只是别的仓库（未关联本项目）的子目录：在该目录单独建仓库，不动外层仓库
+  const root = repoRoot(o.cwd);
+  const url = gitUrlFor(client.endpoint, project.id);
+  if (!root || (realpathSync(root) !== realpathSync(o.cwd) && !listRemotes(root).some((r) => remoteUrl(root, r) === url))) {
+    gitOk(o.cwd, ["init", "-q"]);
+  }
+  const rc = readCollabRc(o.cwd);
+  const remote = ensureRemote(o.cwd, client.endpoint, project, rc);
+
+  let versionId: string | null = null;
+  let targetRef = MAIN_REF;
+  const sameProject = rc?.projectId === project.id;
+  const pick = o.versionArg ?? (sameProject ? rc?.versionId : undefined);
+  if (pick) {
+    const cards = flatCards(await listCollabVersions(client, project.id, true));
+    const card = UUID_RE.test(pick) ? cards.find((c) => c.id === pick) : cards.find((c) => c.number.toLowerCase() === pick.toLowerCase());
+    if (!card) throw new CollabOpError(404, "not_found", `项目里没有版本 ${pick}`);
+    versionId = card.id;
+    targetRef = (await requireCollabVersion(client, card.id)).targetRef;
+  }
+  if (headOid(o.cwd) && isDirty(o.cwd)) {
+    throw new CollabOpError(409, "dirty_worktree", "有未存档的修改：先 git commit（或 prd push）再拉取");
+  }
+  const origin = new URL(gitUrlFor(client.endpoint, project.id)).origin;
+  const fetched = fetchRefs(o.cwd, remote, origin, [targetRef]);
+  const target = fetched.get(targetRef) ?? null;
+  const outcome: CollabPullResult["outcome"] = target ? mergeIntoHead(o.cwd, target, targetLabel(targetRef)) : "no-target";
+
+  writeCollabRc(o.cwd, {
+    kind: "collab",
+    projectId: project.id,
+    collabProject: project.name,
+    versionId: versionId ?? (sameProject ? rc?.versionId : undefined),
+    versionNumber: sameProject || versionId ? rc?.versionNumber : undefined,
+    gitRemote: remote,
+    endpoint: client.endpoint,
+  });
+  return {
+    kind: "collab",
+    projectId: project.id,
+    projectName: project.name,
+    dir: resolve(o.cwd),
+    versionId,
+    targetRef,
+    commit: headOid(o.cwd),
+    outcome,
+  };
+}
+
+/** 新建协同项目后：工作目录是 Git 仓库时配置远端与凭证助手，并写 .prdrc.json（不覆盖已有的旧项目配置）。 */
+export function attachDirectory(cwd: string, endpoint: string, project: CollabProject): { rcWritten: boolean; remote: string | null } {
+  if (readProjectRc(cwd)) return { rcWritten: false, remote: null };
+  const existing = readCollabRc(cwd);
+  if (existing && existing.projectId !== project.id) return { rcWritten: false, remote: null };
+  const remote = repoRoot(cwd) ? ensureRemote(cwd, endpoint, project, existing) : null;
+  writeCollabRc(cwd, {
+    kind: "collab",
+    projectId: project.id,
+    collabProject: project.name,
+    gitRemote: remote ?? undefined,
+    endpoint,
+  });
+  return { rcWritten: true, remote };
+}
+
+/** 状态动作：submit / withdraw / approve / return（只调服务端，规则在服务端）。 */
+export async function collabVersionAction(
+  client: ApiClient,
+  vid: string,
+  action: "submit" | "withdraw" | "approve" | "return",
+  body: (detail: VersionDetailResponse) => Record<string, unknown>,
+) {
+  const detail = await requireCollabVersion(client, vid);
+  const res = await client.postJson<ActionResponse>(COLLAB_API.versionAction(vid, action), {
+    expectedRev: detail.version.rev,
+    ...body(detail),
+  });
+  if ((res.status !== 200 && res.status !== 202) || !res.data) fail(res);
+  return { detail, response: res.data, status: res.status };
+}

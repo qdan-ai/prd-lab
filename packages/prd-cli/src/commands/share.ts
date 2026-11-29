@@ -6,6 +6,7 @@ import { generateSharePassword } from "../lib/share-password";
 import { readProjectRc } from "../lib/rc";
 import { resolveProjectVersion } from "../lib/upload";
 import type { ApiClient } from "../lib/api-client";
+import { collabFail, resolveCollabShareTarget } from "./collab";
 
 interface ActiveShare {
   shareId: string;
@@ -86,7 +87,12 @@ export function registerShareCommands(cli: CAC): void {
         opts: OutputOptions & { password?: string; random?: boolean; rotate?: boolean },
       ) => {
         const client = readClientOrExit();
-        const vid = await resolveVid(client, vidArg, opts);
+        // 协同项目：分享是项目级，传项目 ID 或在项目目录内执行，落到其系统方案（设计 D9）
+        const collab = await resolveCollabShareTarget(client, vidArg).catch((e) => collabFail(e, opts));
+        const vid = collab ? collab.versionId : await resolveVid(client, vidArg, opts);
+        const scopeNote = collab
+          ? `      访客可查看该协同项目的所有版本（草稿、待审核、定稿），之后的推送自动可见`
+          : `      访客可查看该方案的所有版本，之后 push 的新版本自动可见`;
 
         // 密码可选：--password 显式设密码 > --random 随机生成 > 默认无密码。
         let password: string | null;
@@ -132,20 +138,21 @@ export function registerShareCommands(cli: CAC): void {
           password,
           passwordVersion: share.passwordVersion,
           createdAt: share.createdAt,
+          ...(collab ? { kind: "collab" as const, projectId: collab.project.id } : {}),
         };
         outputResult(payload, opts, (d) =>
           d.password === null
             ? [
                 `[prd] ✓ 已创建分享链接（无密码）`,
                 `      链接: ${d.shareUrl}`,
-                `      访客可查看该方案的所有版本，之后 push 的新版本自动可见`,
+                scopeNote,
                 `      任何拿到链接的人都能查看，请勿公开转发`,
               ].join("\n")
             : [
                 `[prd] ✓ 已创建分享链接`,
                 `      链接: ${d.shareUrl}`,
                 `      密码: ${d.password}  (只显示一次，请保存)`,
-                `      访客可查看该方案的所有版本，之后 push 的新版本自动可见`,
+                scopeNote,
               ].join("\n"),
         );
       },
@@ -156,7 +163,8 @@ export function registerShareCommands(cli: CAC): void {
     .option("--json", "输出单行 JSON")
     .action(async (vidArg: string | undefined, opts: OutputOptions) => {
       const client = readClientOrExit();
-      const vid = await resolveVid(client, vidArg, opts);
+      const collab = await resolveCollabShareTarget(client, vidArg).catch((e) => collabFail(e, opts));
+      const vid = collab ? collab.versionId : await resolveVid(client, vidArg, opts);
       const res = await client.get<GetShareResponse>(API.versionShares(vid));
       if (res.status !== 200 || !res.data) {
         outputError({ status: res.status, ...res.error }, opts);
@@ -168,7 +176,7 @@ export function registerShareCommands(cli: CAC): void {
       }
       const shareUrl = buildShareUrl(client.endpoint, share.shareId);
       outputResult(
-        { ...share, shareUrl },
+        { ...share, shareUrl, ...(collab ? { kind: "collab" as const, projectId: collab.project.id } : {}) },
         opts,
         (d) =>
           `${d.shareId}  ${d.hasPassword ? "有密码" : "无密码"}  pv=${d.passwordVersion}  ${d.createdAt}\n  url: ${shareUrl}`,

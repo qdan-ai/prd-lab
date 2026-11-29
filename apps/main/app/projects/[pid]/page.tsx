@@ -1,4 +1,4 @@
-import { projectReadableBy, notTeamVersion } from "@prd-lab/core";
+import { projectReadableBy, notTeamVersion, isCollabEnabled } from "@prd-lab/core";
 import { and, desc, eq, isNull } from "drizzle-orm";
 import { notFound, redirect } from "next/navigation";
 import { db, projects, versions } from "@prd-lab/core";
@@ -11,6 +11,7 @@ import { CommandSwitcher } from "@/components/command-switcher";
 import { CreateDialog } from "@/components/create-dialog";
 import { GlobalHotkeys } from "@/components/global-hotkeys";
 import { RepoProjectView } from "@/components/repo-project";
+import { CollabProjectView } from "@/components/collab/project-view";
 
 type Params = Promise<{ pid: string }>;
 
@@ -19,6 +20,7 @@ type Params = Promise<{ pid: string }>;
  *   ① 未登入 → redirect /login
  *   ② 项目不存在 / 已归档 → 404
  *   ③ 私有项目对非创建者/有效成员 → 404（防探测）
+ *   ③' 协同项目：功能开关关闭 → 404；打开 → 渲染协同项目页（版本卡片流，数据来自 /api/collab/v1）
  *   ④ G-canvas 仓库项目 → 渲染仓库项目页（推送情况、访客链接、在查看器中打开；版本只读）
  *   ⑤ 有 ≥1 活跃方案 → redirect 到最新方案的版本页
  *   ⑥ 0 方案 → 渲染空状态引导新建方案
@@ -45,8 +47,19 @@ export default async function ProjectLandingPage({ params }: { params: Params })
     { userId: session.user.id },
   );
 
-  // 协同项目页在阶段 2 接入（设计 T11）；此前一律 404，旧的方案页逻辑不碰协同项目
-  if (project.kind === "collab") notFound();
+  // 协同项目（设计 D13）：功能开关关闭时一律 404，旧的方案页逻辑不碰协同项目
+  if (project.kind === "collab") {
+    if (!isCollabEnabled()) notFound();
+    return (
+      <CollabProjectPage
+        project={project}
+        userId={session.user.id}
+        canDelete={canManage}
+        canChangeVisibility={canChangeProjectVisibility(project, { userId: session.user.id, isAdmin: session.user.role === "admin" }, project.visibility === "team" ? "private" : "team")}
+        userName={session.user.name ?? "未命名"}
+      />
+    );
+  }
 
   if (project.kind === "repo") {
     return <RepoProjectPage project={project} canManage={canManage} canChangeVisibility={canChangeProjectVisibility(project, { userId: session.user.id, isAdmin: session.user.role === "admin" }, project.visibility === "team" ? "private" : "team")} userName={session.user.name ?? "未命名"} />;
@@ -75,7 +88,7 @@ export default async function ProjectLandingPage({ params }: { params: Params })
         <ProjectEmptyState projectId={pid} projectName={project.name} ownedByMe={canManage} />
       </main>
       <CommandSwitcher />
-      <CreateDialog />
+      <CreateDialog collabEnabled={isCollabEnabled()} />
       <GlobalHotkeys />
     </div>
   );
@@ -131,7 +144,51 @@ async function RepoProjectPage({
         draft={push.draft ? { pushedAt: push.draft.pushedAt } : null}
       />
       <CommandSwitcher />
-      <CreateDialog />
+      <CreateDialog collabEnabled={isCollabEnabled()} />
+      <GlobalHotkeys />
+    </div>
+  );
+}
+
+async function CollabProjectPage({
+  project,
+  userId,
+  canDelete,
+  canChangeVisibility,
+  userName,
+}: {
+  project: typeof projects.$inferSelect;
+  userId: string;
+  canDelete: boolean;
+  canChangeVisibility: boolean;
+  userName: string;
+}) {
+  // 系统方案（界面不显示）：项目级分享挂在它上面
+  const system = await db
+    .select({ id: versions.id })
+    .from(versions)
+    .where(and(eq(versions.projectId, project.id), isNull(versions.archivedAt)))
+    .orderBy(versions.seqNo)
+    .limit(1);
+
+  return (
+    <div className="min-h-screen flex flex-col bg-white">
+      <ProjectsHeader
+        userName={userName}
+        logoutAction={async () => {
+          "use server";
+          await signOut({ redirectTo: "/" });
+        }}
+      />
+      <CollabProjectView
+        project={{ id: project.id, name: project.name, visibility: project.visibility }}
+        currentUserId={userId}
+        systemVersionId={system[0]?.id ?? null}
+        canDelete={canDelete}
+        canChangeVisibility={canChangeVisibility}
+      />
+      <CommandSwitcher />
+      <CreateDialog collabEnabled />
       <GlobalHotkeys />
     </div>
   );

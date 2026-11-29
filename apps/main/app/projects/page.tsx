@@ -1,5 +1,5 @@
-import { projectReadableBy, snapshotInAudience } from "@prd-lab/core";
-import { and, count, inArray, desc, eq, isNull, max } from "drizzle-orm";
+import { collabVersions, isCollabEnabled, projectReadableBy, snapshotInAudience } from "@prd-lab/core";
+import { and, count, inArray, desc, eq, isNull, max, ne } from "drizzle-orm";
 import { db, projects, snapshots, versions } from "@prd-lab/core";
 import { repoProjectSummaries } from "@prd-lab/core/repo";
 import { auth, signOut } from "@/auth";
@@ -37,7 +37,8 @@ export default async function ProjectsListPage({
   const params = await searchParams;
   const tab: WorkbenchTab = params.tab === "team" ? "team" : "mine";
 
-  // 1) 项目列表（协同项目卡片在阶段 2 接入，设计 T11；此前工作台不显示协同项目）
+  // 1) 项目列表：协同项目只在功能开关打开时显示（设计 D13）
+  const collabEnabled = isCollabEnabled();
   const list = (await db
     .select({
       id: projects.id,
@@ -50,7 +51,7 @@ export default async function ProjectsListPage({
     .from(projects)
     .where(projectReadableBy(userId))
     .orderBy(desc(projects.createdAt)))
-    .filter((p): p is typeof p & { kind: "upload" | "repo" } => p.kind !== "collab");
+    .filter((p) => collabEnabled || p.kind !== "collab");
 
   // 2) 每个项目活跃 snapshot 计数 + 最近一次时间（UI 文案"版本"指 snapshot）
   const projectIds = list.map((p) => p.id);
@@ -81,6 +82,22 @@ export default async function ProjectsListPage({
     list.filter((p) => p.kind === "repo").map((p) => p.id),
   );
 
+  // 3b) 协同项目：版本数不含已放弃的，时间取版本最近一次更新
+  const collabIds = list.filter((p) => p.kind === "collab").map((p) => p.id);
+  const collabStats =
+    collabIds.length === 0
+      ? []
+      : await db
+          .select({
+            projectId: collabVersions.projectId,
+            versionCount: count(collabVersions.id),
+            latestAt: max(collabVersions.updatedAt),
+          })
+          .from(collabVersions)
+          .where(and(inArray(collabVersions.projectId, collabIds), ne(collabVersions.state, "abandoned")))
+          .groupBy(collabVersions.projectId);
+  const collabStatsByProject = new Map(collabStats.map((r) => [r.projectId, r]));
+
   // 4) 全局最近一条 snapshot（用于副标题）
   let globalLatest: Date | null = null;
   for (const d of latestSnapshotByProject.values()) {
@@ -103,11 +120,15 @@ export default async function ProjectsListPage({
     snapshotCount:
       p.kind === "repo"
         ? (repoSummaries.get(p.id)?.versionCount ?? 0)
-        : (snapshotCountByProject.get(p.id) ?? 0),
+        : p.kind === "collab"
+          ? (collabStatsByProject.get(p.id)?.versionCount ?? 0)
+          : (snapshotCountByProject.get(p.id) ?? 0),
     latestSnapshotAt:
       p.kind === "repo"
         ? (repoSummaries.get(p.id)?.lastPushedAt?.toISOString() ?? null)
-        : (latestSnapshotByProject.get(p.id)?.toISOString() ?? null),
+        : p.kind === "collab"
+          ? (collabStatsByProject.get(p.id)?.latestAt ? new Date(collabStatsByProject.get(p.id)!.latestAt!).toISOString() : null)
+          : (latestSnapshotByProject.get(p.id)?.toISOString() ?? null),
   });
 
   const activeProjects = tab === "team" ? teamList : mineList;
@@ -141,7 +162,7 @@ export default async function ProjectsListPage({
       </main>
 
       <CommandSwitcher />
-      <CreateDialog />
+      <CreateDialog collabEnabled={collabEnabled} />
       <GlobalHotkeys />
     </div>
   );

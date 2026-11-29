@@ -7,7 +7,8 @@ import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { useModalStack } from "@/components/modal-stack";
-import { projectsApi, versionsApi } from "@/lib/api-client";
+import { collabApi, projectsApi, versionsApi } from "@/lib/api-client";
+import { collabErrorText } from "@/components/collab/view-model";
 import { useCreateDialogStore } from "./use-create-dialog-store";
 
 /**
@@ -15,8 +16,9 @@ import { useCreateDialogStore } from "./use-create-dialog-store";
  *   - mode==="project"：项目名 + 可见性（默认团队）→ 建项目 → 跳 /projects/{pid}（落地页空状态）
  *   - mode==="version"：方案名 → 建方案 → 跳 /projects/{pid}/versions/{vid}
  * 全局挂一份即可（订阅 useCreateDialogStore）。
+ * collabEnabled（服务端组件按功能开关传入）：新建项目时多一个「项目类型：普通 / 协同」选项；关闭时与原来完全一样。
  */
-export function CreateDialog() {
+export function CreateDialog({ collabEnabled = false }: { collabEnabled?: boolean } = {}) {
   const mode = useCreateDialogStore((s) => s.mode);
   const projectId = useCreateDialogStore((s) => s.projectId);
   const projectName = useCreateDialogStore((s) => s.projectName);
@@ -28,6 +30,9 @@ export function CreateDialog() {
   const [name, setName] = useState("");
   const [visibility, setVisibility] = useState<"private" | "team">("team");
   const [pending, setPending] = useState(false);
+  const [projectKind, setProjectKind] = useState<"upload" | "collab">("upload");
+  // 协同项目建库幂等键：同一次打开内重试用同一个
+  const [requestId, setRequestId] = useState("");
 
   // 每次打开重置字段
   useEffect(() => {
@@ -35,6 +40,8 @@ export function CreateDialog() {
       setName("");
       setVisibility("team");
       setPending(false);
+      setProjectKind("upload");
+      setRequestId(typeof crypto !== "undefined" && "randomUUID" in crypto ? crypto.randomUUID() : `req-${Date.now()}`);
     }
   }, [open, mode]);
 
@@ -50,7 +57,17 @@ export function CreateDialog() {
     if (!canSubmit) return;
     setPending(true);
     try {
-      if (mode === "project") {
+      if (mode === "project" && collabEnabled && projectKind === "collab") {
+        const { project } = await collabApi.createProject({ name: trimmed, visibility, requestId }).catch((e: unknown) => {
+          // collabApi 不自动提示：这里按协同错误码翻译
+          toast.error(collabErrorText(e));
+          throw e;
+        });
+        const url = `/projects/${project.id}`;
+        toast.success("协同项目已创建");
+        close();
+        router.push(url);
+      } else if (mode === "project") {
         const { project } = await projectsApi.create({ name: trimmed, visibility });
         const url = `/projects/${project.id}`;
         router.prefetch(url);
@@ -107,6 +124,30 @@ export function CreateDialog() {
               data-testid="create-dialog-input"
             />
           </label>
+
+          {isProject && collabEnabled ? (
+            <fieldset data-testid="create-dialog-kind">
+              <legend className="text-[12px] text-ink-700 font-medium mb-1.5">项目类型</legend>
+              <div className="flex gap-4 text-sm">
+                {[
+                  { v: "upload", label: "普通（上传方案包）" },
+                  { v: "collab", label: "协同（多人各做各的版本，审核后定稿）" },
+                ].map((opt) => (
+                  <label key={opt.v} className="flex items-center gap-1.5 cursor-pointer">
+                    <input
+                      type="radio"
+                      name="project-kind"
+                      value={opt.v}
+                      checked={projectKind === opt.v}
+                      onChange={() => setProjectKind(opt.v as "upload" | "collab")}
+                      data-testid={`create-dialog-kind-${opt.v}`}
+                    />
+                    <span>{opt.label}</span>
+                  </label>
+                ))}
+              </div>
+            </fieldset>
+          ) : null}
 
           {isProject ? (
             <fieldset>

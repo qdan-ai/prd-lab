@@ -15,6 +15,7 @@ import { ProjectVisibilityDialog, type VisibilityTarget } from "@/components/pro
 import { DeleteProjectModal } from "@/components/delete-project-modal";
 import { useCreateDialogStore } from "@/components/create-dialog/use-create-dialog-store";
 import { RepoChip } from "@/components/repo-project/repo-chip";
+import { CollabChip } from "@/components/collab/collab-chip";
 import { formatRelative } from "./format";
 import { useWorkbenchSearchStore } from "./search-store";
 
@@ -29,8 +30,8 @@ export interface WorkbenchProject {
   /** 仅创建者可删除。 */
   canManage: boolean;
   canChangeVisibility: boolean;
-  /** repo = G-canvas 仓库项目：版本数为访客可见的版本数，时间为最近推送 */
-  kind: "upload" | "repo";
+  /** repo = G-canvas 仓库项目：版本数为访客可见的版本数，时间为最近推送；collab = 协同项目：版本数不含已放弃，时间为最近更新 */
+  kind: "upload" | "repo" | "collab";
   snapshotCount: number;
   latestSnapshotAt: string | null;
 }
@@ -91,6 +92,7 @@ function ProjectCard({ project, onDelete, onVisibility }: { project: WorkbenchPr
           </div>
           <div className="flex items-center gap-1 shrink-0">
             {project.kind === "repo" ? <RepoChip /> : null}
+            {project.kind === "collab" ? <CollabChip /> : null}
             <VisibilityChip visibility={project.visibility} />
             {project.canManage || project.canChangeVisibility ? (
               <DropdownMenu>
@@ -145,6 +147,7 @@ function ProjectCard({ project, onDelete, onVisibility }: { project: WorkbenchPr
 }
 
 function CardMeta({ project }: { project: WorkbenchProject }) {
+  if (project.kind === "collab") return <CollabCardMeta project={project} />;
   const isRepo = project.kind === "repo";
   const hasSnapshot = project.snapshotCount > 0;
   const primary = hasSnapshot ? (
@@ -166,6 +169,32 @@ function CardMeta({ project }: { project: WorkbenchProject }) {
   return (
     <div className="text-[12px]">
       <div className="tabular-nums">{primary}</div>
+      <div className="mt-3 pt-3 border-t border-ink-150 text-[11px] text-ink-400 select-none tabular-nums">
+        创建于 {formatRelative(project.createdAt)}
+      </div>
+    </div>
+  );
+}
+
+/** 协同项目卡片：版本数 · 最近更新 */
+function CollabCardMeta({ project }: { project: WorkbenchProject }) {
+  return (
+    <div className="text-[12px]">
+      <div className="tabular-nums" data-testid="collab-card-meta">
+        {project.snapshotCount > 0 ? (
+          <span className="text-ink-700">
+            {project.snapshotCount} 个版本
+            {project.latestSnapshotAt ? (
+              <>
+                <span className="text-ink-300 mx-1.5">·</span>
+                <span className="text-ink-500">最近更新 {formatRelative(project.latestSnapshotAt)}</span>
+              </>
+            ) : null}
+          </span>
+        ) : (
+          <span className="text-ink-400">还没有版本</span>
+        )}
+      </div>
       <div className="mt-3 pt-3 border-t border-ink-150 text-[11px] text-ink-400 select-none tabular-nums">
         创建于 {formatRelative(project.createdAt)}
       </div>

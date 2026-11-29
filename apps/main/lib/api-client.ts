@@ -235,6 +235,83 @@ export const reposApi = {
     }),
 };
 
+// ---- 协同项目（/api/collab/v1，设计 T5） ----
+// 一律 silent：协同错误码由调用方用 components/collab/view-model 的 collabErrorText 翻译后提示。
+
+export const COLLAB_API = "/api/collab/v1";
+
+export const collabKeys = {
+  project: (pid: string) => `${COLLAB_API}/projects/${pid}`,
+  versions: (pid: string, includeAbandoned = false) =>
+    `${COLLAB_API}/projects/${pid}/versions${includeAbandoned ? "?includeAbandoned=1" : ""}`,
+  version: (vid: string) => `${COLLAB_API}/versions/${vid}`,
+  commits: (vid: string) => `${COLLAB_API}/versions/${vid}/commits`,
+  diff: (vid: string) => `${COLLAB_API}/versions/${vid}/diff`,
+  members: (pid: string) => `${COLLAB_API}/projects/${pid}/members`,
+};
+
+/** 项目详情 + 版本列表（含 ?includeAbandoned=1 变体）+ 工作台与 Switcher 列表 */
+export function mutateCollabProject(pid: string): void {
+  const prefix = `${COLLAB_API}/projects/${pid}`;
+  void swrMutate((key) => typeof key === "string" && (key === prefix || key.startsWith(`${prefix}/versions`)));
+  mutateKeys(["/api/v1/projects?view=switcher", "/api/v1/projects"]);
+}
+
+const collabFetch = <T>(url: string, init?: RequestInit) => apiFetch<T>(url, init, { silent: true });
+const collabPost = <T>(url: string, body?: unknown) =>
+  collabFetch<T>(url, { method: "POST", body: body === undefined ? undefined : JSON.stringify(body) });
+
+export const collabApi = {
+  createProject: async (body: { name: string; visibility: "private" | "team"; requestId: string }) => {
+    const result = await collabPost<{ project: { id: string } }>(`${COLLAB_API}/projects`, body);
+    mutateKeys(["/api/v1/projects?view=switcher", "/api/v1/projects"]);
+    return result;
+  },
+  retryInit: async (pid: string) => {
+    const result = await collabPost<unknown>(`${COLLAB_API}/projects/${pid}/init`);
+    mutateCollabProject(pid);
+    return result;
+  },
+  createVersion: async (
+    pid: string,
+    body: { name: string; number: string; goal?: string; description?: Array<{ kind?: "新增" | "调整" | "修复"; text: string }>; sourceFinalId?: string },
+  ) => {
+    const result = await collabPost<{ version: { id: string } }>(`${COLLAB_API}/projects/${pid}/versions`, body);
+    mutateCollabProject(pid);
+    return result;
+  },
+  /** 动作：submit / withdraw / approve / return / abandon / resume；body 见 api-contract */
+  action: async <T>(pid: string, vid: string, action: "submit" | "withdraw" | "approve" | "return" | "abandon" | "resume", body: unknown) => {
+    try {
+      return await collabPost<T>(`${COLLAB_API}/versions/${vid}/${action}`, body);
+    } finally {
+      // 成功或失败（例如定稿失败已退回草稿、状态已变）都刷新卡片
+      mutateCollabProject(pid);
+      void swrMutate(collabKeys.version(vid));
+    }
+  },
+  previewLink: (vid: string, path = "") =>
+    collabPost<{ url: string; expiresAt: string }>(`${COLLAB_API}/versions/${vid}/preview-link`, path ? { path } : {}),
+  agentPrompt: (vid: string) => collabFetch<{ prompt: string; gitUrl: string | null }>(`${COLLAB_API}/versions/${vid}/agent-prompt`),
+  addMember: (pid: string, body: { name: string; role: "admin" | "member" }) =>
+    collabPost<unknown>(collabKeys.members(pid), body),
+  updateMember: (pid: string, uid: string, role: "admin" | "member") =>
+    collabFetch<unknown>(`${collabKeys.members(pid)}/${uid}`, { method: "PATCH", body: JSON.stringify({ role }) }),
+  removeMember: (pid: string, uid: string) => collabFetch<unknown>(`${collabKeys.members(pid)}/${uid}`, { method: "DELETE" }),
+};
+
+/** 访客（分享链接）侧协同数据端点：/share/{shareId}/api/collab/**，凭分享会话 Cookie */
+export const collabShareApi = {
+  versionsKey: (shareId: string) => `/share/${shareId}/api/collab/versions`,
+  treeKey: (shareId: string, vid: string, path: string) =>
+    `/share/${shareId}/api/collab/versions/${vid}/tree${path ? `?path=${encodeURIComponent(path)}` : ""}`,
+  previewLink: (shareId: string, vid: string, path = "") =>
+    collabPost<{ url: string; expiresAt: string }>(
+      `/share/${shareId}/api/collab/versions/${vid}/preview-link`,
+      path ? { path } : {},
+    ),
+};
+
 // ---- snapshot files API (S9) ----
 
 export type SnapshotFileRow = {
@@ -355,8 +432,8 @@ export type SwitcherProject = {
   canManage: boolean;
   /** 是否可切换到当前可见性的另一值，由服务端按当前项目判断。 */
   canChangeVisibility: boolean;
-  /** repo = G-canvas 仓库项目：只有一个内置方案，不列方案、不能新建方案 */
-  kind: "upload" | "repo";
+  /** repo = G-canvas 仓库项目：只有一个内置方案，不列方案、不能新建方案；collab = 协同项目（功能开关打开时才出现）：只给「进入项目」 */
+  kind: "upload" | "repo" | "collab";
   versions: Array<{
     id: string;
     name: string;

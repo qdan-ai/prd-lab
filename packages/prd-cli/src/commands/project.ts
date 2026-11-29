@@ -3,6 +3,7 @@ import { API } from "../lib/api-paths";
 import { readClientOrExit } from "../lib/client";
 import { confirmDestructive } from "../lib/confirm";
 import { outputError, outputResult, type OutputOptions } from "../lib/output";
+import { collabProjectCreate } from "./collab";
 
 interface ProjectRow {
   id: string;
@@ -19,13 +20,18 @@ export function registerProjectCommands(cli: CAC): void {
       "新建项目（默认 visibility=private；建的是空项目，方案用 version create 另建、或首次 push 时自动建）",
     )
     .option("--visibility <v>", "可见性：private | team", { default: "private" })
+    .option("--type <type>", "项目类型：collab = 协同项目（建好后在当前 Git 仓库配置远端）；缺省为普通项目")
     .option("--json", "输出单行 JSON")
     .action(
       async (
         name: string,
-        opts: OutputOptions & { visibility: string },
+        opts: OutputOptions & { visibility: string; type?: string },
       ) => {
         const client = readClientOrExit();
+        if (opts.type === "collab") {
+          await collabProjectCreate(client, name, opts);
+          return;
+        }
         const res = await client.postJson<{ project: ProjectRow }>(API.projects, {
           name,
           visibility: opts.visibility === "team" ? "team" : "private",

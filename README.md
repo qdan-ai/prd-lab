@@ -85,6 +85,39 @@ pnpm dev:preview   # 终端 2 → :3001
 
 打开 http://app.local，输姓名 +（若已设）共享密码进入工作台。
 
+### 6. 协同项目（可选，默认关闭）
+
+协同项目用 Git 管理资料，由独立服务 `apps/git-gateway`（Git 接入层，唯一挂载 Git 数据卷的进程）承载 Git 推拉、申请冻结与定稿。功能开关关闭时 `/api/collab/v1`、`/git/`、预览站 `/c` 与 `/c-assets` 一律 404，现有项目不受影响。
+
+新增变量（写进 `.env`；main、preview、git-gateway 共用同一份）：
+
+| 变量 | 说明 | 默认 |
+|---|---|---|
+| `COLLAB_ENABLED` | 功能开关，只认 `1` / `true`；关闭时协同项目入口全部隐藏、新接口 404，已建的协同项目数据保留 | 关闭 |
+| `COLLAB_GATEWAY_URL` | main / preview 调 gateway 内部接口的地址（只走容器网络，不经 nginx） | 生产 `http://git-gateway:3100`，本地 `http://localhost:3100` |
+| `COLLAB_INTERNAL_SECRET` | 内部接口服务密钥（请求头 `x-collab-internal-secret`），三个服务必须一致（`openssl rand -hex 32`） | — |
+| `GIT_DATA_DIR` | gateway 存放裸仓库的目录（`<projectId>.git`）；生产由 `docker-compose.prod.yml` 固定为数据卷 `git-data` 的 `/var/lib/prd-git` | 本地自选目录 |
+
+gateway 另读 `DATABASE_URL`、`AUTH_SECRET`（API 令牌校验），可选 `COLLAB_GW_MAX_PUSH_BYTES`（单次推送上限，默认 100MB，须与 nginx `/git/` 的 `client_max_body_size` 一致）、`COLLAB_GW_REQUEST_TIMEOUT_MS`（默认 10 分钟）、`COLLAB_GW_LOCK_TIMEOUT_MS` 等，见 `apps/git-gateway/src/config.ts`。
+
+本地开发：
+
+```bash
+GIT_DATA_DIR=$HOME/prd-git-data pnpm --filter @prd-lab/git-gateway dev   # 终端 3 → :3100
+```
+
+`docker/nginx.conf` 已把 `app.local/git/` 转发到宿主机 :3100。
+
+生产（`docker/docker-compose.prod.yml`）：`git-gateway` 服务放在 profile `collab` 里，默认不随 `up` 启动，现有服务不依赖它；nginx 的 `/git/` 对它延迟解析，gateway 未启动时 `/git/` 回 502、其余不受影响。镜像已带 Git（含 `git http-backend`），gateway 以 `node` 用户运行，钩子目录只读。打开顺序（迁移与部署须另行授权）：
+
+```bash
+# .env 先配好 COLLAB_INTERNAL_SECRET、COLLAB_GATEWAY_URL=http://git-gateway:3100，再设 COLLAB_ENABLED=1
+docker compose -f docker/docker-compose.prod.yml --env-file .env --profile collab up -d git-gateway
+docker compose -f docker/docker-compose.prod.yml --env-file .env up -d --force-recreate main preview nginx
+```
+
+备份顺序：先 MySQL、后 `git-data` 卷。回退：把 `COLLAB_ENABLED` 改回关闭并重建 main / preview / git-gateway 即可，协同项目数据保留。
+
 ---
 
 ## 上传原型

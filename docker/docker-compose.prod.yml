@@ -78,6 +78,37 @@ services:
       minio:
         condition: service_healthy
 
+  # 协同项目 Git 接入层（设计 T1 / T9 / D13）：唯一挂载 Git 数据卷的进程，单实例单写者。
+  # 与 main / preview 同一镜像；放在 profile "collab" 里，默认不随 `up` 启动（现有服务不依赖它），
+  # 打开协同项目时：docker compose -f docker-compose.prod.yml --env-file ../.env --profile collab up -d git-gateway
+  # 所需 env（.env）：COLLAB_ENABLED、COLLAB_INTERNAL_SECRET、DATABASE_URL、AUTH_SECRET；GIT_DATA_DIR 在下面固定。
+  git-gateway:
+    image: prd-lab-app:latest
+    container_name: prd-lab-git-gateway
+    restart: unless-stopped
+    profiles: ["collab"]
+    env_file:
+      - ../.env
+    environment:
+      GIT_DATA_DIR: /var/lib/prd-git
+      PORT: "3100"
+    user: node
+    working_dir: /app/apps/git-gateway
+    # 即 package.json 的 start（tsx src/main.ts），直接调 tsx，不经 pnpm
+    command: ["./node_modules/.bin/tsx", "src/main.ts"]
+    expose:
+      - "3100"
+    volumes:
+      - git-data:/var/lib/prd-git
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3100/healthz').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 10s
+      timeout: 3s
+      retries: 10
+    depends_on:
+      mysql:
+        condition: service_healthy
+
   nginx:
     image: nginx:alpine
     container_name: prd-lab-nginx
@@ -94,3 +125,5 @@ services:
 volumes:
   mysql_data:
   minio_data:
+  # 协同项目裸仓库（<projectId>.git）。备份顺序：先 MySQL、后本卷（设计 T9）
+  git-data:

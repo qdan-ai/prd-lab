@@ -3,6 +3,9 @@ import { API } from "../lib/api-paths";
 import { readClientOrExit } from "../lib/client";
 import { confirmDestructive } from "../lib/confirm";
 import { outputError, outputResult, type OutputOptions } from "../lib/output";
+import { collabVersionCreate } from "./collab";
+
+type CollabVersionFlags = { number?: string; goal?: string; description?: string; revisionOf?: string };
 
 interface VersionRow {
   id: string;
@@ -15,10 +18,19 @@ interface VersionRow {
 export function registerVersionCommands(cli: CAC): void {
   cli
     .command("version create <pid> <name>", "在项目下新建方案")
+    .option("--number <number>", "协同项目：版本编号，如 V1.3（修订可省略，默认 <父编号>.<序号>）")
+    .option("--goal <text>", "协同项目：版本目标")
+    .option("--description <text>", "协同项目：初始描述，每行一条，可带「新增: / 调整: / 修复:」")
+    .option("--revision-of <vid>", "协同项目：基于该定稿版本新增修订")
     .option("--json", "输出单行 JSON")
-    .action(async (pid: string, name: string, opts: OutputOptions) => {
+    .action(async (pid: string, name: string, opts: OutputOptions & CollabVersionFlags) => {
       const client = readClientOrExit();
       const res = await client.postJson<VersionRow>(API.projectVersions(pid), { name });
+      // 协同项目：旧接口回 collab_requires_new_client（未做任何改动），改建版本
+      if (res.status === 409 && res.error?.error_code === "collab_requires_new_client") {
+        await collabVersionCreate(client, pid, name, opts);
+        return;
+      }
       if (res.status !== 201 || !res.data) {
         outputError({ status: res.status, ...res.error }, opts);
       }

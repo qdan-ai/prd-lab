@@ -191,6 +191,68 @@
 
 ---
 
+## 样例 8：协同项目提交方案（还没有自己的版本）
+
+**用户**：把方案提交上去
+
+**Claude**：
+```
+[运行 prd doctor]
+解析结果：工作目录 .prdrc.json（协同项目 选好股 5.0）→ 走工作流 D
+
+[运行 prd list versions 7f3a... --json]
+解析结果：你在该项目还没有草稿版本
+
+这个协同项目里你还没有自己的版本，先建一个：
+  1. 版本名称？
+  2. 编号（如 V1.3）？
+  3. 这一版的目标？
+  4. 描述（每条一行，可标"新增 / 调整 / 修复"）？
+```
+
+**用户**：登录改版，V1.3，提升登录转化，新增短信登录；调整按钮文案
+
+**Claude**：
+```
+[运行 prd version create 7f3a... "登录改版" --number V1.3 --goal "提升登录转化" --description "新增: 短信登录
+调整: 按钮文案" --json]
+[运行 prd push --json --change-note "短信登录初版" --version V1.3]
+解析结果：kind=collab, number=V1.3, state=draft, commit=3c9e1a…
+
+✓ 已提交到版本 V1.3「登录改版」（草稿），提交 3c9e1a2b4d5f。
+做完后跟我说"申请定稿"。
+```
+
+---
+
+## 样例 9：协同项目申请定稿与审核
+
+**用户**：V1.3 做完了，申请定稿
+
+**Claude**：
+```
+最终描述我整理成：
+  - 【新增】短信验证码登录
+  - 【调整】登录按钮文案改为"立即登录"
+确认就提交申请？
+```
+
+**用户**：确认
+
+**Claude**：
+```
+[运行 prd version submit 9b1c... --description "新增: 短信验证码登录
+调整: 登录按钮文案改为「立即登录」" --json]
+解析结果：result=pending，indexReport 提示 AGENTS.md 缺少项目索引专节
+
+✓ 已申请定稿 V1.3，等项目创建者审核。
+提醒：根目录 AGENTS.md 还没有项目索引，审核通过时会被退回，建议补上后再提交一次。
+```
+
+> 项目创建者说"审核 V1.3"时：先 `prd list versions <项目ID> --json` 找待审核版本，复述"通过后成为正式内容并打标签"，确认后 `prd version approve <版本ID> --json`；退回用 `prd version return <版本ID> --reason "<原因>" --json`。
+
+---
+
 ## 注意事项
 
 - 这些示例里 ID 都是占位（`5e2c...` / `p_xyz789` 等），实际跑时 Claude 会用真实 ID

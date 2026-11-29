@@ -23,6 +23,17 @@ import { registerVersionCommands } from "./commands/version";
 import { registerSnapshotCommands } from "./commands/snapshot";
 import { registerShareCommands } from "./commands/share";
 import { collapseNamespacedArgs } from "./lib/argv-collapse";
+import { readCollabRc } from "./lib/collab-rc";
+import {
+  collabPush,
+  doctorCollabLines,
+  isCollabPushTarget,
+  printCollabPush,
+  rawFlag,
+  registerCollabCommands,
+  runCollab,
+  terminalAsk,
+} from "./commands/collab";
 
 // S12 一次性 deprecation：检测到 PRD_MCP_* 旧环境变量给提示但不阻塞
 if (Object.keys(process.env).some((k) => k.startsWith("PRD_MCP_"))) {
@@ -146,9 +157,11 @@ cli.command("doctor", "自诊断：rc 文件 / endpoint / token 三项检查").a
       `工作目录 .prdrc.json`,
       `(project=${projectRc.projectName} version=${projectRc.versionName})`,
     );
-  } else {
+  } else if (!readCollabRc(process.cwd())) {
     console.log(`  ℹ 当前目录无 .prdrc.json（push 时会交互引导生成）`);
   }
+  // 协同项目目录：末尾追加当前协同项目、版本、状态、是否落后（旧项目目录无输出）
+  for (const line of await doctorCollabLines()) console.log(line);
 
   console.log(allOk ? `\n[prd doctor] ✓ 一切正常` : `\n[prd doctor] ✗ 存在问题，按上方建议修复`);
   if (!allOk) process.exit(1);
@@ -223,6 +236,23 @@ cli
       if (!existsSync(cwd)) {
         console.error(`[prd] 目录不存在：${cwd}`);
         process.exit(1);
+      }
+
+      // 协同项目（设计 T8 / P4）：存档本地修改并推送到当前版本；旧项目走下面原有的打包上传
+      if (await isCollabPushTarget(client, cwd, rawFlag("project", flags.project))) {
+        const result = await runCollab(flags, () =>
+          collabPush(client, {
+            cwd,
+            projectArg: rawFlag("project", flags.project),
+            versionArg: rawFlag("version", flags.version),
+            changeNote: rawFlag("change-note", flags.changeNote),
+            autoNote: flags.autoNote,
+            ask: terminalAsk(flags.interactive && !flags.json),
+            log,
+          }),
+        );
+        printCollabPush(result, flags);
+        return;
       }
 
       let projectName = flags.project;
@@ -371,6 +401,7 @@ registerProjectCommands(cli);
 registerVersionCommands(cli);
 registerSnapshotCommands(cli);
 registerShareCommands(cli);
+registerCollabCommands(cli);
 
 cli.help();
 // 全局 version flag 用 --cli-version，避免与 `prd push --version <name>` 撞名

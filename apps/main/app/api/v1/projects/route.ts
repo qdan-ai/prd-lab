@@ -1,6 +1,6 @@
 import { AuthenticationUnavailableError } from "@/lib/auth/errors";
-import { and, desc, eq, inArray, isNull, max, or, sql as drizzleSql } from "drizzle-orm";
-import { db, projectReadableBy, notTeamVersion, projects, snapshotInAudience, snapshots, versions, users } from "@prd-lab/core";
+import { and, desc, eq, inArray, isNull, max, ne, or, sql as drizzleSql } from "drizzle-orm";
+import { db, isCollabEnabled, projectReadableBy, notTeamVersion, projects, snapshotInAudience, snapshots, versions, users } from "@prd-lab/core";
 import { getSession, type Session } from "@/lib/api/auth-guard";
 import { canEditProject, canChangeProjectVisibility } from "@/lib/api/owner-check";
 import { errorResponse } from "@/lib/api/errors";
@@ -18,10 +18,13 @@ export async function GET(request: Request) {
   if (!session) return errorResponse("unauthorized");
 
   const url = new URL(request.url);
+  // 协同项目只在功能开关打开时，返回给网页（浏览器会话）和显式带 include=collab 的新版客户端；
+  // 老版本 CLI 用令牌请求，看到的列表与以前完全一致；开关关闭（含回退）时一律不返回（设计 D13）。
+  const includeCollab = isCollabEnabled() && (!session.tokenId || url.searchParams.get("include") === "collab");
   if (url.searchParams.get("view") === "switcher") {
-    return Response.json(await getSwitcherView(session));
+    return Response.json(await getSwitcherView(session, includeCollab));
   }
-  return Response.json(await getProjectList(session.userId));
+  return Response.json(await getProjectList(session.userId, includeCollab));
 }
 
 export async function POST(request: Request) {
@@ -97,7 +100,7 @@ function parseCreateBody(body: unknown):
   return { ok: true, name, visibility };
 }
 
-async function getProjectList(userId: string) {
+async function getProjectList(userId: string, includeCollab: boolean) {
   return db
     .select()
     .from(projects)
@@ -105,6 +108,7 @@ async function getProjectList(userId: string) {
       and(
         isNull(projects.archivedAt),
         projectReadableBy(userId),
+        includeCollab ? undefined : ne(projects.kind, "collab"),
       ),
     )
     .orderBy(desc(projects.createdAt));
@@ -115,7 +119,7 @@ async function getProjectList(userId: string) {
  * 返回 [{ id, name, visibility, ownedByMe, versions: [...] }]
  * S1 因无 snapshot，latest_snapshot / current_snapshot_seq / active_count 暂为 null/0
  */
-async function getSwitcherView(session: Pick<Session, "userId" | "isAdmin">) {
+async function getSwitcherView(session: Pick<Session, "userId" | "isAdmin">, includeCollab: boolean) {
   const userId = session.userId;
   const visibleProjects = await db
     .select({
@@ -130,6 +134,7 @@ async function getSwitcherView(session: Pick<Session, "userId" | "isAdmin">) {
       and(
         isNull(projects.archivedAt),
         projectReadableBy(userId),
+        includeCollab ? undefined : ne(projects.kind, "collab"),
       ),
     )
     .orderBy(projects.name);

@@ -35,13 +35,13 @@ describe("GET /api/v1/projects/:pid", () => {
 });
 
 describe("projectReadableBy", () => {
-  it("未归档，且 team 可见、或本人创建、或仓库项目的在册成员；私有项目不对其他账户开放", () => {
+  it("未归档，且 team 可见、或本人创建、或仓库/协同项目的在册成员；私有项目不对其他账户开放", () => {
     const q = render(projectReadableBy("u1"));
     expect(q.sql.replace(/\s+/g, " ")).toBe(
       "(`projects`.`archived_at` is null and (`projects`.`visibility` = ? or `projects`.`owner_id` = ? or " +
-        "(`projects`.`kind` = ? and EXISTS (SELECT 1 FROM `project_members` WHERE `project_members`.`project_id` = `projects`.`id` " +
+        "(`projects`.`kind` in (?, ?) and EXISTS (SELECT 1 FROM `project_members` WHERE `project_members`.`project_id` = `projects`.`id` " +
         "AND `project_members`.`user_id` = ? AND `project_members`.`removed_at` IS NULL))))",
     );
-    expect(q.params).toEqual(["team", "u1", "repo", "u1"]);
+    expect(q.params).toEqual(["team", "u1", "repo", "collab", "u1"]);
   });
 });

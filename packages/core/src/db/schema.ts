@@ -92,8 +92,9 @@ export const projects = mysqlTable(
       .notNull()
       .references(() => users.id, { onDelete: "restrict" }),
     visibility: mysqlEnum("visibility", ["private", "team"]).notNull().default("private"),
-    // upload = 普通项目（zip 上传 / prd push）；repo = G-canvas 仓库项目（仓库式推送，见 repo_state）
-    kind: mysqlEnum("kind", ["upload", "repo"]).notNull().default("upload"),
+    // upload = 普通项目（zip 上传 / prd push）；repo = G-canvas 仓库项目（仓库式推送，见 repo_state）；
+    // collab = 协同项目（原生 Git + 版本审核，见 collab_*，设计 ai/specs/2026-11-29-collab-project-design.md）
+    kind: mysqlEnum("kind", ["upload", "repo", "collab"]).notNull().default("upload"),
     createdAt: datetimeFsp("created_at").notNull().default(nowDefault()),
     archivedAt: datetimeFsp("archived_at"),
     // 生成列：archived_at IS NULL 时等于 name，否则 NULL；NULL 不参与 UNIQUE → 等价 partial unique
@@ -578,3 +579,95 @@ export const teamEvents = mysqlTable(
 
 export type TeamEvent = typeof teamEvents.$inferSelect;
 export type NewTeamEvent = typeof teamEvents.$inferInsert;
+
+// ---- 协同项目（kind='collab'）----
+// 设计：ai/specs/2026-11-29-collab-project-design.md（T3）。Git 内容与提交图的真相在 git-gateway 的裸库，
+// 这里只存业务关系：仓库状态、版本卡、定稿尝试。草稿头部以 Git 引用为准，不在库里存副本。
+
+// collab_repos：一个协同项目一行。state_rev 每次成功定稿 +1。
+export const collabRepos = mysqlTable("collab_repos", {
+  projectId: varchar("project_id", { length: 36 })
+    .primaryKey()
+    .references(() => projects.id, { onDelete: "cascade" }),
+  status: mysqlEnum("status", ["initializing", "ready", "failed"]).notNull().default("initializing"),
+  stateRev: int("state_rev").notNull().default(0),
+  createdAt: datetimeFsp("created_at").notNull().default(nowDefault()),
+});
+
+export type CollabRepo = typeof collabRepos.$inferSelect;
+export type NewCollabRepo = typeof collabRepos.$inferInsert;
+
+// collab_versions：版本卡。主版本 series_id = 自身 id；修订 series_id = 主版本 id。
+// number_key = 编号大小写折叠后的值，项目内唯一（含已放弃），用于生成定稿标签名 release/<编号>。
+export const collabVersions = mysqlTable(
+  "collab_versions",
+  {
+    id: uuidPk(),
+    projectId: varchar("project_id", { length: 36 })
+      .notNull()
+      .references(() => projects.id, { onDelete: "cascade" }),
+    seriesId: varchar("series_id", { length: 36 }).notNull(),
+    kind: mysqlEnum("kind", ["primary", "revision"]).notNull(),
+    sourceFinalId: varchar("source_final_id", { length: 36 }),
+    authorId: varchar("author_id", { length: 36 })
+      .notNull()
+      .references(() => users.id, { onDelete: "restrict" }),
+    name: varchar("name", { length: 255 }).notNull(),
+    number: varchar("number", { length: 128 }).notNull(),
+    numberKey: varchar("number_key", { length: 128 }).notNull(),
+    goal: text("goal"),
+    description: json("description"),
+    state: mysqlEnum("state", ["draft", "pending", "finalizing", "final", "abandoned"]).notNull().default("draft"),
+    baseOid: char("base_oid", { length: 40 }).notNull(),
+    submittedOid: char("submitted_oid", { length: 40 }),
+    lastReason: text("last_reason"),
+    rev: int("rev").notNull().default(0),
+    createdAt: datetimeFsp("created_at").notNull().default(nowDefault()),
+    updatedAt: datetimeFsp("updated_at").notNull().default(nowDefault()),
+  },
+  (t) => [
+    uniqueIndex("collab_versions_project_number_unique").on(t.projectId, t.numberKey),
+    index("collab_versions_series_idx").on(t.seriesId),
+  ],
+);
+
+export type CollabVersion = typeof collabVersions.$inferSelect;
+export type NewCollabVersion = typeof collabVersions.$inferInsert;
+
+// collab_final_attempts：定稿尝试。标签人、时间、说明全文在第 1 步固定，恢复时可重算出同一标签对象。
+// version_id_done 只在 state='done' 时取值，保证每个版本至多一次成功定稿，失败后可再次尝试。
+export const collabFinalAttempts = mysqlTable(
+  "collab_final_attempts",
+  {
+    id: uuidPk(),
+    opId: varchar("op_id", { length: 64 }).notNull().unique(),
+    projectId: varchar("project_id", { length: 36 })
+      .notNull()
+      .references(() => projects.id, { onDelete: "cascade" }),
+    versionId: varchar("version_id", { length: 36 })
+      .notNull()
+      .references(() => collabVersions.id, { onDelete: "cascade" }),
+    targetRef: varchar("target_ref", { length: 255 }).notNull(),
+    targetCreated: int("target_created").notNull().default(0),
+    expectedOldOid: char("expected_old_oid", { length: 40 }),
+    newOid: char("new_oid", { length: 40 }).notNull(),
+    tagName: varchar("tag_name", { length: 255 }).notNull(),
+    taggerTime: bigint("tagger_time", { mode: "number" }).notNull(),
+    tagMessage: mediumtext("tag_message").notNull(),
+    reviewerId: varchar("reviewer_id", { length: 36 }).references(() => users.id, { onDelete: "set null" }),
+    state: mysqlEnum("state", ["executing", "done", "failed"]).notNull().default("executing"),
+    failReason: text("fail_reason"),
+    createdAt: datetimeFsp("created_at").notNull().default(nowDefault()),
+    finishedAt: datetimeFsp("finished_at"),
+    versionIdDone: varchar("version_id_done", { length: 36 }).generatedAlwaysAs(
+      sql`(CASE WHEN \`state\` = 'done' THEN \`version_id\` END)`,
+    ),
+  },
+  (t) => [
+    uniqueIndex("collab_final_attempts_version_done_unique").on(t.versionIdDone),
+    index("collab_final_attempts_project_idx").on(t.projectId, t.state),
+  ],
+);
+
+export type CollabFinalAttempt = typeof collabFinalAttempts.$inferSelect;
+export type NewCollabFinalAttempt = typeof collabFinalAttempts.$inferInsert;

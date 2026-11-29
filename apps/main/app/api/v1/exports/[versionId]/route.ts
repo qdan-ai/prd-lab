@@ -24,6 +24,7 @@ import {
 import { getSession } from "@/lib/api/auth-guard";
 import { errorResponse } from "@/lib/api/errors";
 import { repoManagedResponse } from "@/lib/repo/route-helpers";
+import { collabRequiresNewClient } from "@/lib/collab/legacy-guard";
 
 export const runtime = "nodejs";
 export const maxDuration = 60;
@@ -70,6 +71,7 @@ export async function GET(_: Request, { params }: Ctx) {
   const row = rows[0];
   if (!row) return errorResponse("not_found");
   if (row.projectKind === "repo") return repoManagedResponse("export");
+  if (row.projectKind === "collab") return collabRequiresNewClient();
 
   const snapRows = await db
     .select()

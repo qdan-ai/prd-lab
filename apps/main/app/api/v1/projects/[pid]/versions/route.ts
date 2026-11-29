@@ -7,6 +7,7 @@ import { canEditProject } from "@/lib/api/owner-check";
 import { errorResponse } from "@/lib/api/errors";
 import { isPgError, PG_UNIQUE_VIOLATION, PG_LOCK_NOT_AVAILABLE } from "@/lib/api/pg-errors";
 import { insertReturning } from "@/lib/db/insert-returning";
+import { collabRequiresNewClient } from "@/lib/collab/legacy-guard";
 
 type Ctx = { params: Promise<{ pid: string }> };
 
@@ -23,11 +24,12 @@ export async function GET(_: Request, { params }: Ctx) {
 
   // 可见性过滤
   const projRows = await db
-    .select({ visibility: projects.visibility, ownerId: projects.ownerId })
+    .select({ visibility: projects.visibility, ownerId: projects.ownerId, kind: projects.kind })
     .from(projects)
     .where(and(eq(projects.id, pid), projectReadableBy(session.userId)))
     .limit(1);
   if (!projRows[0]) return errorResponse("not_found");
+  if (projRows[0].kind === "collab") return collabRequiresNewClient();
 
   const list = await db
     .select()
@@ -69,6 +71,7 @@ export async function POST(request: Request, { params }: Ctx) {
   if (projRows[0].kind === "repo") {
     return errorResponse("repo_managed", "该项目由 G-canvas 仓库式推送维护，不能新建方案");
   }
+  if (projRows[0].kind === "collab") return collabRequiresNewClient();
 
   try {
     const result = await db.transaction(async (tx) => {

@@ -60,6 +60,8 @@ export default async function VersionPage({
 
   // 仓库项目没有可操作的方案页：内置方案只由 G-canvas 推送维护，统一落到仓库项目页
   if (row.project.kind === "repo") redirect(`/projects/${pid}`);
+  // 协同项目没有方案页，系统方案不对外：同样落到项目页
+  if (row.project.kind === "collab") redirect(`/projects/${pid}`);
 
   // Existing UI canManage means creator-only; download/visibility controls are separate capabilities.
   const canManage = canEditProject(

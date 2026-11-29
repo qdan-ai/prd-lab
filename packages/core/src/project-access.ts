@@ -1,4 +1,4 @@
-import { and, eq, isNull, or, sql, type SQL } from "drizzle-orm";
+import { and, eq, inArray, isNull, or, sql, type SQL } from "drizzle-orm";
 import { db } from "./db/client";
 import { projectMembers, projects } from "./db/schema";
 
@@ -10,7 +10,7 @@ export function projectReadableBy(userId: string): SQL {
       eq(projects.visibility, "team"),
       eq(projects.ownerId, userId),
       and(
-        eq(projects.kind, "repo"),
+        inArray(projects.kind, ["repo", "collab"]),
         sql`EXISTS (SELECT 1 FROM ${projectMembers}
           WHERE ${projectMembers.projectId} = ${projects.id}
           AND ${projectMembers.userId} = ${userId}

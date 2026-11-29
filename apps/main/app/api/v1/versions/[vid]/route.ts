@@ -7,6 +7,7 @@ import { canEditProject } from "@/lib/api/owner-check";
 import { errorResponse } from "@/lib/api/errors";
 import { isPgError, PG_UNIQUE_VIOLATION } from "@/lib/api/pg-errors";
 import { repoManagedResponse } from "@/lib/repo/route-helpers";
+import { collabRequiresNewClient } from "@/lib/collab/legacy-guard";
 
 type Ctx = { params: Promise<{ vid: string }> };
 
@@ -98,6 +99,7 @@ export async function PATCH(request: Request, { params }: Ctx) {
   if (!canEditProject(ownerRows[0], session)) return errorResponse("not_owner");
   // 仓库项目只有一个内置方案（系统方案），由仓库式推送维护
   if (ownerRows[0].projectKind === "repo") return repoManagedResponse("rename_version");
+  if (ownerRows[0].projectKind === "collab") return collabRequiresNewClient();
 
   try {
     await db
@@ -146,6 +148,7 @@ export async function DELETE(_: Request, { params }: Ctx) {
   if (!ownerRows[0]) return errorResponse("not_found");
   if (!canEditProject(ownerRows[0], session)) return errorResponse("not_owner");
   if (ownerRows[0].projectKind === "repo") return repoManagedResponse("delete_version");
+  if (ownerRows[0].projectKind === "collab") return collabRequiresNewClient();
 
   await db
     .update(versions)

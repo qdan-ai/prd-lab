@@ -45,6 +45,9 @@ export default async function ProjectLandingPage({ params }: { params: Params })
     { userId: session.user.id },
   );
 
+  // 协同项目页在阶段 2 接入（设计 T11）；此前一律 404，旧的方案页逻辑不碰协同项目
+  if (project.kind === "collab") notFound();
+
   if (project.kind === "repo") {
     return <RepoProjectPage project={project} canManage={canManage} canChangeVisibility={canChangeProjectVisibility(project, { userId: session.user.id, isAdmin: session.user.role === "admin" }, project.visibility === "team" ? "private" : "team")} userName={session.user.name ?? "未命名"} />;
   }

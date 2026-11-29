@@ -37,8 +37,8 @@ export default async function ProjectsListPage({
   const params = await searchParams;
   const tab: WorkbenchTab = params.tab === "team" ? "team" : "mine";
 
-  // 1) 项目列表
-  const list = await db
+  // 1) 项目列表（协同项目卡片在阶段 2 接入，设计 T11；此前工作台不显示协同项目）
+  const list = (await db
     .select({
       id: projects.id,
       name: projects.name,
@@ -49,7 +49,8 @@ export default async function ProjectsListPage({
     })
     .from(projects)
     .where(projectReadableBy(userId))
-    .orderBy(desc(projects.createdAt));
+    .orderBy(desc(projects.createdAt)))
+    .filter((p): p is typeof p & { kind: "upload" | "repo" } => p.kind !== "collab");
 
   // 2) 每个项目活跃 snapshot 计数 + 最近一次时间（UI 文案"版本"指 snapshot）
   const projectIds = list.map((p) => p.id);

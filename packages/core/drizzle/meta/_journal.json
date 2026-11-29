@@ -64,6 +64,13 @@
       "when": 1792738373703,
       "tag": "0008_account_roles",
       "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "5",
+      "when": 1795963394599,
+      "tag": "0009_collab_project",
+      "breakpoints": true
     }
   ]
 }

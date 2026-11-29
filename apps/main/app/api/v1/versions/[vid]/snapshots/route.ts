@@ -22,6 +22,7 @@ import { getSession } from "@/lib/api/auth-guard";
 import { canEditProject } from "@/lib/api/owner-check";
 import { errorResponse } from "@/lib/api/errors";
 import { insertReturning } from "@/lib/db/insert-returning";
+import { collabRequiresNewClient } from "@/lib/collab/legacy-guard";
 
 export const runtime = "nodejs";
 export const maxDuration = 60;
@@ -119,6 +120,7 @@ export async function POST(request: Request, { params }: Ctx) {
   if (versionRow.projectKind === "repo") {
     return errorResponse("repo_managed", "该项目由 G-canvas 仓库式推送维护，不接受 zip 上传");
   }
+  if (versionRow.projectKind === "collab") return collabRequiresNewClient();
 
   // 2. Idempotency-Key 24h
   const idempotencyKey = request.headers.get("Idempotency-Key");

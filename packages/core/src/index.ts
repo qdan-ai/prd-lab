@@ -70,3 +70,4 @@ export {
 // clean clone 上未 build 时触发 ENOENT)
 
 export { projectReadableBy, canReadProject } from "./project-access";
+export { isCollabEnabled, COLLAB_REQUIRES_NEW_CLIENT_MESSAGE } from "./collab/flag";

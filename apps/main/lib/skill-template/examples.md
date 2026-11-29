@@ -249,7 +249,7 @@
 提醒：根目录 AGENTS.md 还没有项目索引，审核通过时会被退回，建议补上后再提交一次。
 ```
 
-> 项目创建者说"审核 V1.3"时：先 `prd list versions <项目ID> --json` 找待审核版本，复述"通过后成为正式内容并打标签"，确认后 `prd version approve <版本ID> --json`；退回用 `prd version return <版本ID> --reason "<原因>" --json`。
+> 项目创建者说"审核 V1.3"时：先 `prd list versions <项目ID> --json` 找待审核版本，再 `prd version review <版本ID> --json` 看内容、冻结提交与 `rev`；复述"通过后成为正式内容并打标签"，确认后 `prd version approve <版本ID> --expected-rev <rev> --json`；退回用 `prd version return <版本ID> --expected-rev <rev> --reason "<原因>" --json`。返回 `state_changed` 就重新 review，不要去掉 `--expected-rev` 硬过。
 
 ---
 

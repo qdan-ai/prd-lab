@@ -3,6 +3,7 @@ import { and, eq, inArray, isNull, or, sql } from "drizzle-orm";
 import {
   COLLAB_CONTRACT_VERSION,
   collabRepos,
+  collabVersions,
   db,
   GIT_HTTP_PREFIX,
   idempotencyKeys,
@@ -193,9 +194,19 @@ async function findCreateReplay(requestId: string, userId: string): Promise<stri
 
 async function finishInit(projectId: string, session: Session, origin: string, status: number, requestId?: string): Promise<Response> {
   const access = await loadReadableProject(projectId, session.userId);
-  if (access.project.repoStatus !== "ready") await runInit(projectId, requestId ?? randomUUID());
+  if (access.project.repoStatus !== "ready" && (await isInitStage(projectId))) await runInit(projectId, requestId ?? randomUUID());
   const fresh = await loadReadableProject(projectId, session.userId);
   return Response.json({ contractVersion: COLLAB_CONTRACT_VERSION, project: await projectView(fresh, origin) }, { status });
+}
+
+/**
+ * 只有「还没有任何版本」的项目才算初始化阶段，才允许（重新）初始化。
+ * 已有版本的项目处于 failed，说明是 gateway 恢复无法判定而冻结的（设计 T6c 恢复表最后一行），
+ * 必须人工处理，不能被「重试初始化」解冻。
+ */
+async function isInitStage(projectId: string): Promise<boolean> {
+  const rows = await db.select({ id: collabVersions.id }).from(collabVersions).where(eq(collabVersions.projectId, projectId)).limit(1);
+  return rows.length === 0;
 }
 
 /** 第 2、3 步：gateway 建库幂等，失败（含超时）标 failed，可再次重试。 */
@@ -217,7 +228,12 @@ export async function retryInit(session: Session, pid: string, origin: string): 
   if (!isUuid(pid)) throw new CollabError("not_found");
   const access = await loadReadableProject(pid, session.userId);
   if (access.project.ownerId !== session.userId) throw new CollabError("forbidden_role", "只有项目创建者可以重试初始化");
-  if (access.project.repoStatus !== "ready") await runInit(pid, randomUUID());
+  if (access.project.repoStatus !== "ready") {
+    if (!(await isInitStage(pid))) {
+      throw new CollabError("repo_not_ready", "项目已暂停写入，等待管理员人工处理，不能重试初始化", { repoStatus: access.project.repoStatus });
+    }
+    await runInit(pid, randomUUID());
+  }
   const fresh = await loadReadableProject(pid, session.userId);
   return Response.json({ contractVersion: COLLAB_CONTRACT_VERSION, project: await projectView(fresh, origin) });
 }

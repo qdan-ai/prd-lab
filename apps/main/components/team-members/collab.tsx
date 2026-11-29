@@ -108,7 +108,7 @@ export function CollabMembersView({ project, myRole, accounts }: Props) {
   };
 
   return (
-    <main className="max-w-[880px] mx-auto px-8 py-10 space-y-6" data-testid="team-members-page">
+    <main className="w-full max-w-[880px] mx-auto px-4 sm:px-8 py-10 space-y-6" data-testid="team-members-page">
       <MembersHeading project={project} />
 
       {isLead ? (

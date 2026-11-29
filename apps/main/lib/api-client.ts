@@ -263,7 +263,7 @@ const collabPost = <T>(url: string, body?: unknown) =>
 
 export const collabApi = {
   createProject: async (body: { name: string; visibility: "private" | "team"; requestId: string }) => {
-    const result = await collabPost<{ project: { id: string } }>(`${COLLAB_API}/projects`, body);
+    const result = await collabPost<{ project: { id: string; repoStatus: "initializing" | "ready" | "failed" } }>(`${COLLAB_API}/projects`, body);
     mutateKeys(["/api/v1/projects?view=switcher", "/api/v1/projects"]);
     return result;
   },

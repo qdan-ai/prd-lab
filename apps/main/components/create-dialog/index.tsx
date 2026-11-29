@@ -8,7 +8,7 @@ import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { useModalStack } from "@/components/modal-stack";
 import { collabApi, projectsApi, versionsApi } from "@/lib/api-client";
-import { collabErrorText } from "@/components/collab/view-model";
+import { collabErrorText, createdProjectNotice } from "@/components/collab/view-model";
 import { useCreateDialogStore } from "./use-create-dialog-store";
 
 /**
@@ -64,7 +64,9 @@ export function CreateDialog({ collabEnabled = false }: { collabEnabled?: boolea
           throw e;
         });
         const url = `/projects/${project.id}`;
-        toast.success("协同项目已创建");
+        // 仓库初始化失败时不报成功：项目页自会显示失败条与重试入口（验收 P-8）
+        const notice = createdProjectNotice(project.repoStatus);
+        if (notice) toast.success(notice);
         close();
         router.push(url);
       } else if (mode === "project") {

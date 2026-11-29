@@ -1,4 +1,5 @@
 import { spawn } from "node:child_process";
+import { existsSync } from "node:fs";
 import { resolve } from "node:path";
 import type { Readable, Writable } from "node:stream";
 
@@ -18,7 +19,14 @@ export type ExecResult = { code: number; stdout: string; stderr: string };
 export type Exec = (args: string[], cwd: string) => Promise<ExecResult>;
 
 type JsonSchema = { type: "object"; properties: Record<string, unknown>; required?: string[] };
-type Tool = { name: string; description: string; inputSchema: JsonSchema; argv: (a: Record<string, unknown>) => string[] };
+type Tool = {
+  name: string;
+  description: string;
+  inputSchema: JsonSchema;
+  argv: (a: Record<string, unknown>) => string[];
+  /** dir 作为位置参数交给 CLI（push / pull）：目录不存在时由 CLI 自己处理（pull 会自动建目录），子进程在默认目录运行 */
+  dirPositional?: true;
+};
 
 const str = (description: string) => ({ type: "string", description });
 const bool = (description: string) => ({ type: "boolean", description });
@@ -139,6 +147,7 @@ export const TOOLS: Tool[] = [
         renderer: str("普通项目的预览方式：default | html-canvas | pm-canvas"),
       },
     },
+    dirPositional: true,
     argv: (a) => [
       "push",
       ...optPos(a, "dir"),
@@ -155,6 +164,7 @@ export const TOOLS: Tool[] = [
     name: "pull",
     description: "协同项目：取出正式内容，或把当前版本目标线的最新内容合入（冲突交给用户）",
     inputSchema: { type: "object", properties: { dir: DIR, project: str("协同项目 ID 或名称"), version: str("版本编号或 ID") } },
+    dirPositional: true,
     argv: (a) => ["pull", ...optPos(a, "dir"), ...opt("--project", s(a, "project")), ...opt("--version", s(a, "version")), "--json"],
   },
   {
@@ -302,7 +312,14 @@ export async function callTool(name: string, args: Record<string, unknown>, exec
     if (e instanceof McpArgError) return { content: [{ type: "text", text: e.message }], isError: true };
     throw e;
   }
-  const r = await exec(argv, dir !== undefined ? (a.dir as string) : defaultCwd);
+  // 子进程不能以不存在的目录为 cwd：push / pull 的目录交给 CLI 处理（与命令行一致），其余工具直接报参数错误
+  let cwd = defaultCwd;
+  if (dir !== undefined) {
+    const abs = a.dir as string;
+    if (existsSync(abs)) cwd = abs;
+    else if (!tool.dirPositional) return { content: [{ type: "text", text: `目录不存在：${abs}` }], isError: true };
+  }
+  const r = await exec(argv, cwd);
   if (r.code === 0) {
     const data = lastJsonLine(r.stdout);
     return { content: [{ type: "text", text: data !== null ? JSON.stringify(data) : r.stdout.trim() }] };

@@ -27,11 +27,12 @@ import {
   collabPush,
   collabVersionAction,
   collabVersionReview,
+  detectCollabRemote,
   parseExpectedRev,
   type Ask,
   type CollabPushResult,
 } from "../lib/collab-ops";
-import { readCollabRc, writeCollabRc } from "../lib/collab-rc";
+import { readCollabRc, writeCollabRc, type CollabRc } from "../lib/collab-rc";
 import { answerCredential, parseCredentialInput } from "../lib/git-credential";
 import { runMcpServer } from "../lib/mcp";
 import { outputResult, type OutputOptions } from "../lib/output";
@@ -217,19 +218,35 @@ export async function resolveCollabShareTarget(
     const project = await getCollabProject(client, vidArg).catch(() => null);
     return project ? { versionId: project.systemVersionId, project } : null;
   }
-  const rc = readCollabRc(process.cwd());
-  if (!rc) return null;
-  const project = await getCollabProject(client, rc.projectId);
-  if (!project) throw new CollabOpError(404, "not_found", `.prdrc.json 关联的协同项目 ${rc.projectId} 不存在或你已无权访问`);
+  const assoc = collabAssociation(process.cwd(), client.endpoint);
+  if (!assoc) return null;
+  const project = await getCollabProject(client, assoc.rc.projectId);
+  if (!project) throw new CollabOpError(404, "not_found", `当前目录关联的协同项目 ${assoc.rc.projectId} 不存在或你已无权访问`);
   return { versionId: project.systemVersionId, project };
 }
 
 /** doctor 末尾：当前协同项目、版本、状态、是否落后。只读。 */
+/**
+ * 当前目录关联的协同项目：.prdrc.json（kind=collab）优先；没有任何 .prdrc.json 时，
+ * 按 Git 远端（origin 优先）识别指向当前 endpoint 的 `/git/<项目UUID>.git`。都不是返回 null。
+ */
+export function collabAssociation(cwd: string, endpoint: string | undefined): { rc: CollabRc; source: "rc" | "remote"; remote?: string } | null {
+  const rc = readCollabRc(cwd);
+  if (rc) return { rc, source: "rc" };
+  if (!endpoint || readProjectRc(cwd)) return null;
+  const hit = detectCollabRemote(cwd, endpoint);
+  return hit ? { rc: { kind: "collab", projectId: hit.projectId, gitRemote: hit.remote }, source: "remote", remote: hit.remote } : null;
+}
+
 export async function doctorCollabLines(): Promise<string[]> {
-  const rc = readCollabRc(process.cwd());
-  if (!rc) return [];
   const user = readUserRc();
-  const lines = [`  ℹ 工作目录 .prdrc.json  (协同项目 ${rc.collabProject ?? ""} ${rc.projectId})`];
+  const assoc = collabAssociation(process.cwd(), user?.endpoint);
+  if (!assoc) return [];
+  const rc = assoc.rc;
+  const lines =
+    assoc.source === "rc"
+      ? [`  ℹ 工作目录 .prdrc.json  (协同项目 ${rc.collabProject ?? ""} ${rc.projectId})`]
+      : [`  ℹ 当前目录无 .prdrc.json，但 Git 远端 ${assoc.remote} 指向协同项目 ${rc.projectId}（prd push / pull 时会写入 .prdrc.json）`];
   if (!user) return lines;
   const { ApiClient } = await import("../lib/api-client");
   const client = new ApiClient({ endpoint: user.endpoint, token: user.token });
@@ -458,7 +475,9 @@ export { collabPush };
 /** `prd push` 是否走协同项目：.prdrc.json 是协同项目，或没有旧配置且 --project 指向协同项目。探测失败一律按旧项目处理。 */
 export async function isCollabPushTarget(client: ApiClient, cwd: string, projectArg: string | undefined): Promise<boolean> {
   if (readCollabRc(cwd)) return true;
-  if (!projectArg || readProjectRc(cwd)) return false;
+  if (readProjectRc(cwd)) return false;
+  // 原生 git clone 的协同仓库（没有 .prdrc.json）：Git 远端指向当前 endpoint 的 /git/<项目UUID>.git
+  if (!projectArg) return collabAssociation(cwd, client.endpoint) !== null;
   try {
     const res = await client.get<{ projects: CollabProject[] }>(COLLAB_API.projects);
     if (res.status !== 200 || !res.data) return false;

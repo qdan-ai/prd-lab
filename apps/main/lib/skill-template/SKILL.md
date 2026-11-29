@@ -333,6 +333,8 @@ prd snapshot archive <sid> --yes
 
 > 前提：本机装有 git（`git --version` 能输出版本）。Git 凭证由 `prd` 自动提供（`prd auth git-credential`），**不要**把令牌写进远端地址或任何文件。
 
+> 在线预览限制：协同项目的在线预览运行在浏览器沙箱里，Demo 里的 localStorage、sessionStorage、IndexedDB、Cookie 都不可用（访问会抛错），Worker 也不能用。用户的 Demo 依赖这些做交互（如记住登录态、本地存草稿）时，提醒他加 try/catch 兜底（例如退回内存变量），否则在线预览里页面会出错。
+
 ### D-1 · 提交方案（"把方案提交上去"）
 
 **步骤 1 · 关联项目**

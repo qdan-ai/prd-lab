@@ -38,6 +38,7 @@ import { requestOrigin } from "@/lib/api/request-origin";
 import { getShareSession } from "@/lib/share/share-session";
 import { createZipStream, packConfig, packSlots, PACK_RETRY_AFTER_SECONDS } from "@/lib/agent/pack";
 import { agentError, agentHeaders, agentJson, agentText } from "@/lib/agent/respond";
+import { collabAgentResponse } from "@/lib/collab/agent";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -101,6 +102,9 @@ async function dispatch(request: Request, { params }: Ctx, head: boolean): Promi
 
   const repoId = await repoProjectIdOfVersion(session.versionId);
   if (!repoId) {
+    // 协同项目：按版本读取（lib/collab/agent.ts）；仓库项目路径不受影响
+    const collab = await collabAgentResponse({ session, shareId, rest, origin, head });
+    if (collab) return collab;
     return agentError(404, "not_repo", "这个访客链接不是仓库项目的链接，没有版本拉取接口", "请向开发确认链接");
   }
   let repo: RepoProject;

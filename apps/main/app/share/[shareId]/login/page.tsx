@@ -5,6 +5,7 @@ import { repoProjectIdOfVersion } from "@prd-lab/core/repo";
 import { getShareSession } from "@/lib/share/share-session";
 import { versionQuery } from "@/lib/repo/share-entry";
 import { ShareLoginForm } from "./share-login-form";
+import { collabLoginTarget } from "../collab-share";
 
 export const dynamic = "force-dynamic";
 
@@ -46,9 +47,12 @@ export default async function ShareLoginPage({ params, searchParams }: Props) {
   if (rows[0].revokedAt !== null) {
     return <ShareErrorPanel title="分享已撤销" message="该分享链接已被项目所有者撤销，无法再访问。" />;
   }
+  // 协同项目：输完密码回到 `?version=` 指定的版本；功能开关关闭时按链接不存在处理
+  const collab = await collabLoginTarget(shareId, rows[0].versionId, (await searchParams).version);
+  if (collab === "hidden") return <ShareErrorPanel title="链接不存在" message="该分享链接不存在或已被永久撤销。" />;
   const session = await getShareSession(shareId);
   if (session.kind === "ok") {
-    redirect(contentHref);
+    redirect(collab ?? contentHref);
   }
   if (session.kind === "revoked") {
     return <ShareErrorPanel title="分享已撤销" message="该分享链接已被项目所有者撤销，无法再访问。" />;
@@ -66,9 +70,9 @@ export default async function ShareLoginPage({ params, searchParams }: Props) {
           PRD-Lab · 分享访问
         </h1>
         <p className="text-[12px] text-ink-500 mb-6 leading-[1.55]">
-          {isRepo ? "输入访问密码以查看该项目。" : "输入访问密码以查看该版本。"}
+          {isRepo || collab ? "输入访问密码以查看该项目。" : "输入访问密码以查看该版本。"}
         </p>
-        <ShareLoginForm shareId={shareId} contentHref={contentHref} />
+        <ShareLoginForm shareId={shareId} contentHref={collab ?? contentHref} />
       </div>
     </main>
   );

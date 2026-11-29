@@ -44,6 +44,18 @@ export const errorCodes = {
   team_managed: { status: 409 }, // 团队项目的内容走团队接口，拒绝个人推送（sync）
   // ---- 协同项目 ----
   collab_requires_new_client: { status: 409 }, // 旧接口 / 老版本客户端操作协同项目：提示升级，不做任何改动
+  version_not_draft: { status: 409 }, // 版本不在草稿状态（编辑 / 申请定稿只允许草稿）
+  version_pending: { status: 409 }, // 版本已申请定稿（待审核），撤回后再改
+  version_finalizing: { status: 409 }, // 版本正在定稿处理中，任何动作都不接受
+  behind_target: { status: 409 }, // 版本内容未包含目标线当前内容，需先同步
+  maint_contaminated: { status: 409 }, // 维护线订正里混入了其他系列的新定稿
+  index_invalid: { status: 422 }, // AGENTS.md 项目索引不合格
+  number_conflict: { status: 409 }, // 编号在项目内已被占用（大小写不敏感，含已放弃）
+  repo_busy: { status: 409 }, // 项目正在处理其他 Git 操作，稍后重试
+  repo_not_ready: { status: 409 }, // 协同项目仓库未初始化完成（initializing / failed）
+  idempotency_conflict: { status: 409 }, // 同一 opId 属于不同项目 / 版本 / 操作人
+  state_changed: { status: 409 }, // 版本状态或 rev 与预期不符（条件更新失败）
+  gateway_unavailable: { status: 503 }, // git-gateway 不可用或内部错误
   // ---- CSRF 止血 ----
   cross_site_request: { status: 403 }, // 写请求来源不是主站自身（Origin / Sec-Fetch-Site 校验失败），见 lib/api/csrf.ts
 } as const;

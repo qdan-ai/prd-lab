@@ -13,6 +13,7 @@ import { repoProjectIdOfVersion } from "@prd-lab/core/repo";
 import { getShareSession } from "@/lib/share/share-session";
 import { requestOrigin } from "@/lib/api/request-origin";
 import { sanitizeNextPath, sanitizeRepoNextPath } from "@/lib/preview/sanitize-next";
+import { visitorPreviewRefresh } from "@/lib/collab/share";
 
 type Ctx = { params: Promise<{ shareId: string }> };
 
@@ -41,6 +42,13 @@ async function handle(request: Request, { params }: Ctx) {
   if (session.kind !== "ok") return redirect(sharePage);
 
   const url = new URL(request.url);
+  // 协同项目预览（预览站 /c）：参数 cpid=<pid>、next=/c/<签名>/<pid>/<oid>/…，失败同样回分享页
+  const cpid = url.searchParams.get("cpid");
+  if (cpid) {
+    return redirect(
+      (await visitorPreviewRefresh(session, cpid, url.searchParams.get("next"), requestOrigin(request))) ?? sharePage,
+    );
+  }
   const rid = url.searchParams.get("rid");
   if (rid) {
     if ((await repoProjectIdOfVersion(session.versionId)) !== rid) return redirect(sharePage);

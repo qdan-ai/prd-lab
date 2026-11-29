@@ -5,6 +5,7 @@ import { getSession } from "@/lib/api/auth-guard";
 import { canManageProjectShares } from "@/lib/api/owner-check";
 import { errorResponse } from "@/lib/api/errors";
 import { isPgError, PG_UNIQUE_VIOLATION } from "@/lib/api/pg-errors";
+import { collabSharesGet, collabSharesPost } from "@/lib/collab/share";
 
 type Ctx = { params: Promise<{ vid: string }> };
 
@@ -24,6 +25,9 @@ export async function GET(_: Request, { params }: Ctx) {
   }
   if (!session) return errorResponse("unauthorized");
   const { vid } = await params;
+  // 协同项目（系统方案）：lead/admin 管理分享，见 lib/collab/share.ts；其余项目照旧
+  const collab = await collabSharesGet(vid, session);
+  if (collab) return collab;
 
   const ownerRows = await db
     .select({
@@ -77,6 +81,9 @@ export async function POST(request: Request, { params }: Ctx) {
   }
   if (!session) return errorResponse("unauthorized");
   const { vid } = await params;
+  // 协同项目（系统方案）：lead/admin 管理分享，见 lib/collab/share.ts；其余项目照旧
+  const collab = await collabSharesPost(vid, session, request);
+  if (collab) return collab;
 
   let body: unknown;
   try {

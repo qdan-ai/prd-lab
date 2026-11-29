@@ -4,6 +4,7 @@ import { db, hashPassword, notTeamVersion, projects, shareLinks, versions } from
 import { getSession, type Session } from "@/lib/api/auth-guard";
 import { canManageProjectShares } from "@/lib/api/owner-check";
 import { errorResponse } from "@/lib/api/errors";
+import { collabShareDelete, collabSharePatch } from "@/lib/collab/share";
 
 type Ctx = { params: Promise<{ shareId: string }> };
 
@@ -25,6 +26,9 @@ export async function PATCH(request: Request, { params }: Ctx) {
   }
   if (!session) return errorResponse("unauthorized");
   const { shareId } = await params;
+  // 协同项目的分享：lead/admin 管理，见 lib/collab/share.ts；其余项目照旧
+  const collab = await collabSharePatch(shareId, session, request);
+  if (collab) return collab;
 
   let body: unknown;
   try {
@@ -90,6 +94,9 @@ export async function DELETE(_: Request, { params }: Ctx) {
   }
   if (!session) return errorResponse("unauthorized");
   const { shareId } = await params;
+  // 协同项目的分享：lead/admin 管理，见 lib/collab/share.ts；其余项目照旧
+  const collab = await collabShareDelete(shareId, session);
+  if (collab) return collab;
 
   const lookup = await loadShareForOwner(shareId, session);
   if (lookup.kind === "error") return errorResponse(lookup.code);

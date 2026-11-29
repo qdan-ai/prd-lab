@@ -27,7 +27,7 @@ interface Progress {
   changed: { items: string[]; total: number };
 }
 
-const ROLE_LABEL: Record<Role, string> = { lead: "负责人", admin: "管理员", member: "成员" };
+export const ROLE_LABEL: Record<Role, string> = { lead: "负责人", admin: "管理员", member: "成员" };
 
 const TEAM_FORMAT = "1";
 
@@ -59,7 +59,7 @@ interface Props {
 }
 
 /** 成员页的标题区：返回项目 + 「项目名 · 成员」 */
-function MembersHeading({ project }: { project: { id: string; name: string } }) {
+export function MembersHeading({ project }: { project: { id: string; name: string } }) {
   return (
     <section>
       <Link
@@ -288,7 +288,7 @@ export function TeamMembersView({ project, myRole, ready }: Props) {
   );
 }
 
-function RoleSelect({
+export function RoleSelect({
   value,
   onChange,
   disabled,

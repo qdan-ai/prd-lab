@@ -1,4 +1,4 @@
-import { projectReadableBy, notTeamVersion, snapshotInAudience } from "@prd-lab/core";
+import { projectReadableBy, notTeamVersion, snapshotInAudience, isCollabEnabled } from "@prd-lab/core";
 import { and, desc, eq, isNull } from "drizzle-orm";
 import { notFound, redirect } from "next/navigation";
 import { db, projects, snapshots, versions } from "@prd-lab/core";
@@ -164,7 +164,7 @@ export default async function VersionPage({
         ownedByMe={canManage}
       />
       <CommandSwitcher />
-      <CreateDialog />
+      <CreateDialog collabEnabled={isCollabEnabled()} />
       <DefaultOpenLeftSidebar />
       <GlobalHotkeys />
       <NoticeToast notice={sp.notice} />

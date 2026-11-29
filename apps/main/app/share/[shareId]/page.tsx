@@ -8,6 +8,7 @@ import { headersOrigin } from "@/lib/api/request-origin";
 import { repoShareEntryUrl, versionQuery } from "@/lib/repo/share-entry";
 import { ShareFileList } from "@/components/share-file-list";
 import { ShareSnapshotSwitcher } from "@/components/share-snapshot-switcher";
+import { renderCollabSharePage } from "./collab-share-page";
 
 export const dynamic = "force-dynamic";
 
@@ -40,6 +41,10 @@ export default async function SharePage({ params, searchParams }: Props) {
   if (!shareRows[0]) return <ShareErrorPanel title="链接不存在" message="该分享链接不存在或已被撤销。" />;
   if (shareRows[0].revokedAt !== null)
     return <ShareErrorPanel title="分享已撤销" message="该分享链接已被项目所有者撤销，无法再访问。" />;
+
+  // 协同项目：项目级访客页（版本列表 / ?version=），见 collab-share-page.tsx；其余项目照旧
+  const collabPage = await renderCollabSharePage(shareId, search);
+  if (collabPage) return collabPage;
 
   const v = typeof search.v === "string" ? search.v : null;
   const k = typeof search.k === "string" ? search.k : null;

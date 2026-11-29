@@ -101,7 +101,7 @@ export function CommandSwitcher() {
     if (!q) return data;
     return data.filter((p) => {
       if (p.name.toLowerCase().includes(q)) return true;
-      return p.kind !== "repo" && p.versions.some((v) => v.name.toLowerCase().includes(q));
+      return p.kind !== "repo" && p.kind !== "collab" && p.versions.some((v) => v.name.toLowerCase().includes(q));
     });
   }, [data, query]);
 
@@ -201,7 +201,7 @@ export function CommandSwitcher() {
                       >
                         <span className="flex-1 truncate">{p.name}</span>
                         <span className="text-[10px] text-ink-500 shrink-0 ml-2">
-                          {p.kind === "repo" ? "G-canvas 仓库" : `${p.versions.length} 方案`}
+                          {p.kind === "repo" ? "G-canvas 仓库" : p.kind === "collab" ? "协同项目" : `${p.versions.length} 方案`}
                         </span>
                         {p.canManage || p.canChangeVisibility ? (
                           <DropdownMenu>
@@ -258,7 +258,16 @@ export function CommandSwitcher() {
 
           {/* 右列：方案 */}
           <div className="flex-1 flex flex-col">
-            {focusedProject?.kind === "repo" ? (
+            {focusedProject?.kind === "collab" ? (
+              <CollabPanel
+                onOpen={() => {
+                  const url = `/projects/${focusedProject.id}`;
+                  router.prefetch(url);
+                  reset();
+                  router.push(url);
+                }}
+              />
+            ) : focusedProject?.kind === "repo" ? (
               <RepoPanel
                 onOpen={() => {
                   const url = `/projects/${focusedProject.id}`;
@@ -412,6 +421,19 @@ function RepoPanel({ onOpen }: { onOpen: () => void }) {
       <p className="text-xs text-ink-500 leading-relaxed">内容由 G-canvas 推送维护，版本在项目页查看</p>
       <Button variant="secondary" size="sm" onClick={onOpen} data-testid="switcher-open-repo">
         打开项目页
+      </Button>
+    </div>
+  );
+}
+
+/** 协同项目：版本在项目页的卡片流里，只给「进入项目」。 */
+function CollabPanel({ onOpen }: { onOpen: () => void }) {
+  return (
+    <div className="flex-1 flex flex-col items-center justify-center gap-3 px-6 text-center">
+      <div className="text-sm text-ink-700">协同项目</div>
+      <p className="text-xs text-ink-500 leading-relaxed">版本、审核与提交记录都在项目页查看</p>
+      <Button variant="secondary" size="sm" onClick={onOpen} data-testid="switcher-open-collab">
+        进入项目
       </Button>
     </div>
   );

@@ -91,6 +91,12 @@ export async function resolveCollabProject(client: ApiClient, cwd: string, proje
     if (p) return p;
     throw new CollabOpError(404, "not_found", `.prdrc.json 关联的协同项目 ${rc.projectId} 不存在或你已无权访问`);
   }
+  const fromRemote = readProjectRc(cwd) ? null : detectCollabRemote(cwd, client.endpoint);
+  if (fromRemote) {
+    const p = await getCollabProject(client, fromRemote.projectId);
+    if (p) return p;
+    throw new CollabOpError(404, "not_found", `Git 远端 ${fromRemote.remote} 指向的协同项目 ${fromRemote.projectId} 不存在或你已无权访问`);
+  }
   let candidates: ReturnType<typeof projectSummary>[] = [];
   try {
     candidates = (await listCollabProjects(client)).filter((p) => p.myRole !== null).map(projectSummary);
@@ -171,6 +177,47 @@ function gitUrlFor(endpoint: string, pid: string): string {
   return `${endpoint.replace(/\/+$/, "")}/git/${pid}.git`;
 }
 
+const UUID_IN_PATH = /^([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.git\/?$/;
+
+/** 远端地址是否形如 `<endpoint>/git/<项目UUID>.git`；协议、主机、端口与路径前缀都要和当前 endpoint 一致，否则不猜。 */
+export function collabProjectIdFromUrl(url: string, endpoint: string): string | null {
+  let u: URL;
+  let e: URL;
+  try {
+    u = new URL(url);
+    e = new URL(endpoint);
+  } catch {
+    return null;
+  }
+  if (u.protocol !== "http:" && u.protocol !== "https:") return null;
+  if (u.origin !== e.origin) return null;
+  const prefix = `${e.pathname.replace(/\/+$/, "")}/git/`;
+  if (!u.pathname.startsWith(prefix)) return null;
+  const m = UUID_IN_PATH.exec(u.pathname.slice(prefix.length));
+  return m ? m[1]! : null;
+}
+
+/**
+ * 没有 .prdrc.json 的目录（例如原生 git clone 下来的协同仓库）：按 Git 远端识别协同项目，origin 优先。
+ * 只认指向当前已登录 endpoint 的 `/git/<项目UUID>.git`。
+ */
+export function detectCollabRemote(cwd: string, endpoint: string): { projectId: string; remote: string } | null {
+  try {
+    // 没装 git、不是仓库都按「未关联」处理，旧项目流程不受影响
+    if (!existsSync(cwd) || !repoRoot(cwd)) return null;
+    const remotes = listRemotes(cwd);
+    const ordered = [...remotes.filter((r) => r === "origin"), ...remotes.filter((r) => r !== "origin")];
+    for (const r of ordered) {
+      const url = remoteUrl(cwd, r);
+      const projectId = url ? collabProjectIdFromUrl(url, endpoint) : null;
+      if (projectId) return { projectId, remote: r };
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
+
 function originOf(url: string): string {
   return new URL(url).origin;
 }
@@ -182,6 +229,19 @@ export function ensureRemote(cwd: string, endpoint: string, project: CollabProje
   let name: string | undefined;
   if (rc?.projectId === project.id && rc.gitRemote && remotes.includes(rc.gitRemote)) name = rc.gitRemote;
   if (!name) name = remotes.find((r) => remoteUrl(cwd, r) === url);
+  if (!name) {
+    const same = remotes.filter((r) => {
+      const u = remoteUrl(cwd, r);
+      return !!u && collabProjectIdFromUrl(u, endpoint) === project.id;
+    });
+    name = same.includes("origin") ? "origin" : same[0];
+    // 等价地址（例如结尾多一个 /）：沿用用户原有的远端地址，不改写
+    if (name) {
+      configureCredentialHelper(cwd, originOf(url));
+      excludeLocally(cwd, ".prdrc.json");
+      return name;
+    }
+  }
   if (!name) {
     name = ["origin", "prd", "prd-lab"].find((n) => !remotes.includes(n)) ?? `prd-${project.id.slice(0, 8)}`;
     gitOk(cwd, ["remote", "add", name, url]);

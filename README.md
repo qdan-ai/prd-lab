@@ -116,6 +116,8 @@ docker compose -f docker/docker-compose.prod.yml --env-file .env --profile colla
 docker compose -f docker/docker-compose.prod.yml --env-file .env up -d --force-recreate main preview nginx
 ```
 
+预览限制：协同项目的在线预览（预览站 `/c`）运行在浏览器沙箱里，Demo 里的 localStorage、sessionStorage、IndexedDB、Cookie 都不可用（访问会抛错），Worker 也不能用；依赖它们的交互需要在 Demo 里做兜底（try/catch 后退回内存变量等）。旧项目的 `/p`、`/r` 预览不受影响。
+
 备份顺序：先 MySQL、后 `git-data` 卷。回退：把 `COLLAB_ENABLED` 改回关闭并重建 main / preview / git-gateway 即可，协同项目数据保留。
 
 ---

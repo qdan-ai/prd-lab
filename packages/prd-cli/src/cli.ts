@@ -23,8 +23,8 @@ import { registerVersionCommands } from "./commands/version";
 import { registerSnapshotCommands } from "./commands/snapshot";
 import { registerShareCommands } from "./commands/share";
 import { collapseNamespacedArgs } from "./lib/argv-collapse";
-import { readCollabRc } from "./lib/collab-rc";
 import {
+  collabAssociation,
   collabPush,
   doctorCollabLines,
   isCollabPushTarget,
@@ -157,7 +157,7 @@ cli.command("doctor", "自诊断：rc 文件 / endpoint / token 三项检查").a
       `工作目录 .prdrc.json`,
       `(project=${projectRc.projectName} version=${projectRc.versionName})`,
     );
-  } else if (!readCollabRc(process.cwd())) {
+  } else if (!collabAssociation(process.cwd(), rc?.endpoint)) {
     console.log(`  ℹ 当前目录无 .prdrc.json（push 时会交互引导生成）`);
   }
   // 协同项目目录：末尾追加当前协同项目、版本、状态、是否落后（旧项目目录无输出）

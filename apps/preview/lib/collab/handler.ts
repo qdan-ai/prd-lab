@@ -4,6 +4,7 @@ import {
   parseCollabPreviewPath,
   verifyCollabPreviewSig,
   type CollabPreviewPayload,
+  type TreeEntry,
 } from "@prd-lab/core";
 import { hasParentSegment } from "@prd-lab/core/repo";
 import { sniffContentType } from "@prd-lab/core/zip-utils";
@@ -19,7 +20,7 @@ import { detectBoard, renderCollabShell } from "./renderer";
  * 同一页面及其资源固定在同一提交号与同一签名下（相对路径自然落在同一前缀）。
  *
  * 入口（路径为空）：根目录 canvas.json 为 board 格式 → html-canvas 外壳（数据地址是绝对路径）；
- * 否则 302 到根目录 index.html。目录（以 / 结尾或 gateway 说它是目录）→ 302 到该目录下 index.html。
+ * 否则按目录打开。目录（以 / 结尾或 gateway 说它是目录）：有 index.html → 302 到它；没有 → 目录列表页。
  *
  * 签名过期：文档导航 302 到签名里 origin 的续期端点（站内 `/api/collab/v1/preview-refresh?next=`；
  * 访客 `/share/<shareId>/preview-refresh?cpid=<pid>&next=`）；其余请求 401，刷新页面即续期（不做滑动续期）。
@@ -152,27 +153,67 @@ export async function handleCollabPreview(
   const toIndex = (dir: string) =>
     collabRedirect(`${prefix}${dir ? `${dir.replace(/\/+$/, "").split("/").map(encodeURIComponent).join("/")}/` : ""}index.html${url.search}`);
 
+  // 目录：有 index.html → 302 到它；没有 → 预览站生成的目录列表页（可信 HTML，无脚本）
+  const openDir = async (dir: string): Promise<Response> => {
+    const tree = await gw.tree(pid, oid, dir);
+    if (tree.entries.some((e) => e.type === "blob" && e.name === "index.html")) return toIndex(dir);
+    return listingResponse(prefix, dir, tree.entries, request.method);
+  };
+
   try {
     if (rel === "") {
       const board = await detectBoard(gw, pid, oid);
-      if (!board) return toIndex("");
+      if (!board) return await openDir("");
       const html = await renderCollabShell({ ...board, oid, dataBaseUrl: prefix });
       return new Response(request.method === "HEAD" ? null : html, {
         status: 200,
         headers: collabHeaders({ "Content-Type": "text/html; charset=utf-8" }),
       });
     }
-    if (rel.endsWith("/")) return toIndex(rel);
+    if (rel.endsWith("/")) return await openDir(rel.replace(/\/+$/, ""));
     try {
       return fileResponse(rel, await gw.blob(pid, oid, rel), request.method);
     } catch (e) {
-      // 不是文件：是目录就跳到其 index.html
-      if (e instanceof PreviewGatewayError && e.status === 404 && (await isDirectory(gw, pid, oid, rel))) return toIndex(rel);
+      // 不是文件：是目录就按目录打开
+      if (e instanceof PreviewGatewayError && e.status === 404 && (await isDirectory(gw, pid, oid, rel))) return await openDir(rel);
       throw e;
     }
   } catch (e) {
     return gatewayFailure(e, doc);
   }
+}
+
+function escapeHtml(s: string): string {
+  return s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
+}
+
+function encodePath(p: string): string {
+  return p.split("/").map(encodeURIComponent).join("/");
+}
+
+/**
+ * 目录列表页：服务端生成，文件名全部转义；链接用相对路径，靠 `<base>` 固定到本目录（Next 会去掉地址结尾的 /，
+ * 不能依赖当前地址推算相对路径）。同样带全部沙箱响应头。
+ */
+export function renderListing(prefix: string, dir: string, entries: TreeEntry[]): string {
+  const base = `${prefix}${dir ? `${encodePath(dir)}/` : ""}`;
+  const sorted = [...entries].sort((a, b) => (a.type === b.type ? a.name.localeCompare(b.name) : a.type === "tree" ? -1 : 1));
+  const items = sorted.map((e) => {
+    const href = `${encodeURIComponent(e.name)}${e.type === "tree" ? "/" : ""}`;
+    const label = `${e.name}${e.type === "tree" ? "/" : ""}`;
+    const size = e.type === "blob" && e.size !== null ? ` <span style="color:#888">${e.size} B</span>` : "";
+    return `<li><a href="${escapeHtml(href)}">${escapeHtml(label)}</a>${size}</li>`;
+  });
+  if (dir) items.unshift(`<li><a href="../">../</a></li>`);
+  const title = dir ? `/${dir}/` : "/";
+  return `<!DOCTYPE html><html lang="zh"><head><meta charset="utf-8"><base href="${escapeHtml(base)}"><title>${escapeHtml(title)} · 文件列表</title></head><body style="font-family:system-ui,sans-serif;padding:24px;color:#333"><h1 style="font-size:18px">${escapeHtml(title)}</h1><p style="color:#666">这个目录没有 index.html，下面是其中的文件。</p><ul style="line-height:1.8">${items.join("") || "<li>（空目录）</li>"}</ul></body></html>`;
+}
+
+function listingResponse(prefix: string, dir: string, entries: TreeEntry[], method: string): Response {
+  return new Response(method === "HEAD" ? null : renderListing(prefix, dir, entries), {
+    status: 200,
+    headers: collabHeaders({ "Content-Type": "text/html; charset=utf-8" }),
+  });
 }
 
 async function isDirectory(gw: PreviewGateway, pid: string, oid: string, rel: string): Promise<boolean> {

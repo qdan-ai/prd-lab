@@ -1,0 +1,21 @@
+{
+  "name": "@prd-lab/git-gateway",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "tsx watch src/main.ts",
+    "start": "tsx src/main.ts",
+    "test": "cd ../.. && vitest run apps/git-gateway packages/core/src/collab",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@prd-lab/core": "workspace:*",
+    "drizzle-orm": "^0.45.0",
+    "tsx": "^4.19.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "typescript": "^5.7.0"
+  }
+}

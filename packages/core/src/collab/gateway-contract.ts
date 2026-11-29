@@ -127,6 +127,17 @@ export type FinalizeResponse =
 /** POST /repos/:pid/recover → 立即对该项目执行一次恢复流程（启动与定期也会执行） */
 export type RecoverResponse = { checked: number; completed: number; failed: number; frozen: number };
 
+/** POST /repos/:pid/gc → 持项目锁执行 git gc（设计 T9，低峰由运维或定时任务调用）。仓库自动 gc 已关闭。 */
+export type GcResponse = { ok: true };
+
+/**
+ * 实现约定（git-gateway 阶段 2 补充）：
+ * - finalize 的 done / failed / executing 三种结果都以 HTTP 200 返回；进入第 1 步之前的拒绝（state_changed、forbidden_role、
+ *   version_finalizing、repo_busy 等）走错误响应。
+ * - collab_final_attempts.fail_reason 存储格式为 `<GatewayErrorCode>: <说明>`；collab_versions.last_reason 只存说明。
+ * - 恢复遇到无法自动判定的组合时把 collab_repos.status 置为 failed（停止写入、待人工处理）。
+ */
+
 // ---------- 共用 ----------
 
 /** 版本描述条目（设计 P7）：kind 为可选标签。 */

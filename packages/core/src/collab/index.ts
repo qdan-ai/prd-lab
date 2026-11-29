@@ -6,3 +6,4 @@ export * from "./gateway-contract";
 export * from "./api-contract";
 export * from "./access";
 export * from "./flag";
+export * from "./index-check";

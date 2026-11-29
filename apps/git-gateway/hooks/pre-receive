@@ -1,0 +1,3 @@
+#!/bin/sh
+# PRD-Lab 协同项目推送检查（设计 T4.5）：把整批引用更新交给 git-gateway 判断，任一条不允许就整批拒绝。
+exec node "$(dirname "$0")/pre-receive.cjs"

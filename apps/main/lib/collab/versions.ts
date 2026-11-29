@@ -147,8 +147,11 @@ export async function createVersion(session: Session, pid: string, request: Requ
     baseOid = seriesFinal.newOid;
     sourceFinalId = source.id;
     if (rawNumber === undefined || rawNumber === null || rawNumber === "") {
-      const taken = new Set((await listVersionRows(pid)).map((v) => v.numberKey));
-      rawNumber = suggestRevisionNumber(source.number, taken);
+      const rows = await listVersionRows(pid);
+      const taken = new Set(rows.map((v) => v.numberKey));
+      // 默认编号以系列主版本编号为基础（在 V1.0.1 上再修订 → V1.0.2），与网页一致（验收 P-11）
+      const primary = rows.find((v) => v.id === source.seriesId);
+      rawNumber = suggestRevisionNumber(primary?.number ?? source.number, taken);
     }
   } else {
     // 主版本：从当前正式内容起步（还没有定稿时就是初始提交）

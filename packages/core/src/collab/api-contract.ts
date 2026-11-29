@@ -189,7 +189,8 @@ export const COLLAB_PREVIEW_REFRESH_PATH = `${COLLAB_API_PREFIX}/preview-refresh
 
 export function collabPreviewPath(sig: string, pid: string, oid: string, path = ""): string {
   const rel = path.replace(/^\/+/, "");
-  return `${COLLAB_PREVIEW_PREFIX}/${sig}/${pid}/${oid}/${rel}`;
+  // 入口不带结尾斜杠：Next 会把结尾 / 308 去掉，那一跳不带沙箱响应头；预览站对空路径自行返回外壳或 302 到 index.html
+  return rel ? `${COLLAB_PREVIEW_PREFIX}/${sig}/${pid}/${oid}/${rel}` : `${COLLAB_PREVIEW_PREFIX}/${sig}/${pid}/${oid}`;
 }
 
 /** 解析预览地址的路径部分（可带查询串）；不合规返回 null。 */

@@ -8,6 +8,7 @@ import {
   db,
   idempotencyKeys,
   normalizeVersionNumber,
+  STATE_LABEL,
   suggestRevisionNumber,
   type ActionResponse,
   type CollabVersionAction,
@@ -205,8 +206,24 @@ export function stateError(action: CollabVersionAction, state: CollabVersionStat
     if (state === "pending") return new CollabError("version_pending", "已申请定稿，撤回后再改");
     return new CollabError("version_not_draft", "只有草稿版本可以执行此操作", { state });
   }
-  return new CollabError("state_changed", "版本状态已变化，请刷新后重试", { state });
+  // 需要待审核等其他状态的动作：如实说明当前状态与所需状态，不要误导成「并发变化」（验收 P-9）
+  const required = [...new Set(needs.map((n) => STATE_LABEL[n]))].join("、");
+  return new CollabError(
+    "state_changed",
+    `当前版本是「${STATE_LABEL[state]}」，不能${ACTION_LABEL[action]}（需要「${required}」状态）`,
+    { state, required: needs },
+  );
 }
+
+const ACTION_LABEL: Record<CollabVersionAction, string> = {
+  edit: "编辑",
+  submit: "申请定稿",
+  withdraw: "撤回",
+  approve: "通过",
+  return: "退回",
+  abandon: "放弃",
+  resume: "恢复",
+};
 
 function requireState(action: CollabVersionAction, v: VersionRow): void {
   if (!ACTION_FROM_STATES[action].includes(v.state)) throw stateError(action, v.state);

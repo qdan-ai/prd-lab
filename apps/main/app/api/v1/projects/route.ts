@@ -1,6 +1,7 @@
 import { AuthenticationUnavailableError } from "@/lib/auth/errors";
 import { and, desc, eq, inArray, isNull, max, ne, or, sql as drizzleSql } from "drizzle-orm";
-import { db, isCollabEnabled, projectReadableBy, notTeamVersion, projects, snapshotInAudience, snapshots, versions, users } from "@prd-lab/core";
+import { db, isCollabEnabled, projectMembers, projectReadableBy, notTeamVersion, projects, snapshotInAudience, snapshots, versions, users } from "@prd-lab/core";
+import { collabRequiresNewClient } from "@/lib/collab/legacy-guard";
 import { getSession, type Session } from "@/lib/api/auth-guard";
 import { canEditProject, canChangeProjectVisibility } from "@/lib/api/owner-check";
 import { errorResponse } from "@/lib/api/errors";
@@ -45,6 +46,26 @@ export async function POST(request: Request) {
   }
   const parsed = parseCreateBody(body);
   if (!parsed.ok) return errorResponse("validation_error", parsed.message);
+
+  // 老版本 CLI 看不到协同项目：按协同项目名推送时会走到这里新建同名普通项目。
+  // 令牌请求、且本人是同名协同项目的在册成员时拒绝并提示升级（设计 D13 兼容矩阵；验收 P-4）。
+  if (session.tokenId && isCollabEnabled()) {
+    const [sameName] = await db
+      .select({ id: projects.id })
+      .from(projects)
+      .innerJoin(projectMembers, eq(projectMembers.projectId, projects.id))
+      .where(
+        and(
+          eq(projects.kind, "collab"),
+          eq(projects.name, parsed.name),
+          isNull(projects.archivedAt),
+          eq(projectMembers.userId, session.userId),
+          isNull(projectMembers.removedAt),
+        ),
+      )
+      .limit(1);
+    if (sameName) return collabRequiresNewClient();
+  }
 
   try {
     // S17：项目与方案解耦——只建 project，不再自动建第一个 version。

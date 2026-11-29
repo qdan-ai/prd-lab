@@ -115,12 +115,13 @@ export async function POST(request: Request, { params }: Ctx) {
     .limit(1);
   const versionRow = versionRows[0];
   if (!versionRow) return errorResponse("not_found");
+  // 协同项目在所有权检查之前拒绝：成员（非创建者）也要拿到升级提示，而不是 not_owner
+  if (versionRow.projectKind === "collab") return collabRequiresNewClient();
   if (!canEditProject(versionRow, session)) return errorResponse("not_owner");
   // 仓库项目只接受仓库式推送（/api/v1/repos/:pid/sync），zip 上传一律拒
   if (versionRow.projectKind === "repo") {
     return errorResponse("repo_managed", "该项目由 G-canvas 仓库式推送维护，不接受 zip 上传");
   }
-  if (versionRow.projectKind === "collab") return collabRequiresNewClient();
 
   // 2. Idempotency-Key 24h
   const idempotencyKey = request.headers.get("Idempotency-Key");

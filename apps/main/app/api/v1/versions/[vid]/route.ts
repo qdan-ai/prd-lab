@@ -96,10 +96,10 @@ export async function PATCH(request: Request, { params }: Ctx) {
     )
     .limit(1);
   if (!ownerRows[0]) return errorResponse("not_found");
+  if (ownerRows[0].projectKind === "collab") return collabRequiresNewClient();
   if (!canEditProject(ownerRows[0], session)) return errorResponse("not_owner");
   // 仓库项目只有一个内置方案（系统方案），由仓库式推送维护
   if (ownerRows[0].projectKind === "repo") return repoManagedResponse("rename_version");
-  if (ownerRows[0].projectKind === "collab") return collabRequiresNewClient();
 
   try {
     await db
@@ -146,9 +146,9 @@ export async function DELETE(_: Request, { params }: Ctx) {
     )
     .limit(1);
   if (!ownerRows[0]) return errorResponse("not_found");
+  if (ownerRows[0].projectKind === "collab") return collabRequiresNewClient();
   if (!canEditProject(ownerRows[0], session)) return errorResponse("not_owner");
   if (ownerRows[0].projectKind === "repo") return repoManagedResponse("delete_version");
-  if (ownerRows[0].projectKind === "collab") return collabRequiresNewClient();
 
   await db
     .update(versions)

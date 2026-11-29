@@ -94,10 +94,10 @@ export async function PATCH(request: Request, { params }: Ctx) {
     .limit(1);
   const row = rows[0];
   if (!row) return errorResponse("not_found");
+  if (row.projectKind === "collab") return collabRequiresNewClient();
   if (!canEditProject(row, session)) return errorResponse("not_owner");
   // 仓库项目的版本只由仓库式推送维护（版本号、名称在 repo_versions，以 G-canvas 为准）
   if (row.projectKind === "repo") return repoManagedResponse("edit_snapshot");
-  if (row.projectKind === "collab") return collabRequiresNewClient();
   if (row.archivedAt !== null) return errorResponse("snapshot_archived");
 
   try {
@@ -155,9 +155,9 @@ export async function DELETE(_: Request, { params }: Ctx) {
     .limit(1);
   const row = rows[0];
   if (!row) return errorResponse("not_found");
+  if (row.projectKind === "collab") return collabRequiresNewClient();
   if (!canEditProject(row, session)) return errorResponse("not_owner");
   if (row.projectKind === "repo") return repoManagedResponse("delete_snapshot");
-  if (row.projectKind === "collab") return collabRequiresNewClient();
   if (row.archivedAt !== null) return errorResponse("snapshot_archived");
 
   await db

@@ -12,7 +12,7 @@ vi.mock("swr", async (importOriginal) => ({
 }));
 vi.mock("next/navigation", () => ({ useRouter: () => ({ replace: vi.fn(), push: vi.fn(), prefetch: vi.fn(), refresh: vi.fn() }) }));
 
-import { CollabProjectHeader, VersionCardFlow } from "./project-view";
+import { CollabProjectHeader, CollabProjectView, VersionCardFlow } from "./project-view";
 import { CollabShareView } from "./share-view";
 import { ADMIN, card, group, MEMBER, OWNER } from "./test-fixtures";
 import type { CollabProject, CollabVisitorVersionCard, VisitorVersionListResponse } from "./types";
@@ -122,6 +122,25 @@ describe("项目顶部", () => {
     const html = render(info({ myRole: null, gitUrl: null, official: null }), false);
     expect(html).toContain("还没有正式内容");
     for (const id of ["collab-new-version", "collab-copy-pull", "collab-members-link", "collab-copy-agent"]) expect(html).not.toContain(id);
+  });
+
+  it("P-7 窄屏：操作区可整体换行，不固定宽度", () => {
+    const html = render(info({ myRole: "lead" }), true);
+    const m = /<div class="([^"]*)" data-testid="collab-project-actions"/.exec(html);
+    expect(m?.[1]).toContain("flex-wrap");
+    expect(m?.[1]).toContain("min-w-0");
+    expect(m?.[1]).not.toContain("shrink-0");
+    // 页面主体占满可用宽度（父级是 flex 列，否则 mx-auto 会让宽度随内容撑开）
+    const page = renderToStaticMarkup(
+      createElement(CollabProjectView, {
+        project: { id: "p1", name: "商城", visibility: "team" },
+        currentUserId: OWNER,
+        systemVersionId: "sys",
+        canDelete: true,
+        canChangeVisibility: true,
+      }),
+    );
+    expect(page).toMatch(/<main class="w-full max-w-\[880px\][^"]*" data-testid="collab-project-page"/);
   });
 
   it("lead/admin 有分享；初始化失败提示可重试", () => {

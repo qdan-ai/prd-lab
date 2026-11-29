@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { suggestRevisionNumber as coreSuggest } from "@prd-lab/core";
 import {
   agentPromptVersionId,
   canManageShares,
@@ -10,6 +11,8 @@ import {
   needsPolling,
   parseDescriptionText,
   pullCommand,
+  revisionBaseNumber,
+  createdProjectNotice,
   resolveVisitorSelection,
   seriesCurrentFinalId,
   stateView,
@@ -196,5 +199,26 @@ describe("错误文案", () => {
     expect(collabErrorText({ error_code: "behind_target", message: "behind" })).toBe("正式内容已更新，请同步后再申请");
     expect(collabErrorText({ error_code: "forbidden_role" })).toBe("没有权限执行此操作");
     expect(collabErrorText(null)).toBe("操作没有成功，请稍后再试");
+  });
+});
+
+describe("验收修复", () => {
+  it("P-11 修订默认编号以系列主版本编号为基础，取同系列下一个未占用序号；与 core 规则一致", () => {
+    const p = card({ id: "p10", number: "V1.0", state: "final", finalizedAt: "2026-11-01T00:00:00Z" });
+    const r1 = card({ id: "r101", number: "V1.0.1", kind: "revision", seriesId: "p10", sourceFinalId: "p10", state: "final", finalizedAt: "2026-11-05T00:00:00Z" });
+    const groups = [group(p, [r1])];
+    expect(revisionBaseNumber(groups, r1)).toBe("V1.0");
+    expect(revisionBaseNumber(groups, p)).toBe("V1.0");
+    const taken = takenNumbers(groups);
+    expect(suggestRevisionNumber(revisionBaseNumber(groups, r1), taken)).toBe("V1.0.2");
+    for (const [base, t] of [["V1.0", taken], ["V1.3", ["v1.3.1", "V1.3.2"]], ["2", []]] as const) {
+      expect(suggestRevisionNumber(base, t)).toBe(coreSuggest(base, new Set(t.map((x) => x.normalize("NFC").toLowerCase()))));
+    }
+  });
+
+  it("P-8 仓库初始化失败时不报「协同项目已创建」", () => {
+    expect(createdProjectNotice("failed")).toBeNull();
+    expect(createdProjectNotice("ready")).toBe("协同项目已创建");
+    expect(createdProjectNotice("initializing")).toBe("协同项目已创建");
   });
 });

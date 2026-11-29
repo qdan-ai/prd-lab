@@ -79,13 +79,21 @@ export function findCard<C extends CardLike>(groups: CardGroup<C>[], id: string 
   return null;
 }
 
+/**
+ * 修订默认编号的基础：系列主版本的编号（seriesId = 主版本 ID）。在修订 V1.0.1 上再修订，默认是 V1.0.2 而不是 V1.0.1.1（验收 P-11）。
+ * 修订的起点仍是系列当前定稿，与编号无关。
+ */
+export function revisionBaseNumber(groups: CardGroup[], card: Pick<CardLike, "seriesId" | "number">): string {
+  return findCard(groups, card.seriesId)?.number ?? card.number;
+}
+
 /** 项目内已占用的编号（用于修订默认编号建议；已放弃的也占用，列表未含时由服务端 number_conflict 兜底）。 */
 export function takenNumbers(groups: CardGroup[]): string[] {
   return groups.flatMap((g) => [g.number, ...g.revisions.map((r) => r.number)]);
 }
 
 /**
- * 修订默认编号：`<父编号>.<序号>`，取第一个未被占用的（大小写不敏感）。
+ * 修订默认编号：`<主版本编号>.<序号>`，取第一个未被占用的（大小写不敏感）；调用方传入主版本编号（见 revisionBaseNumber）。
  * 与 core `suggestRevisionNumber` 同一规则；core 模块含服务端依赖，不进客户端包，这里保留同形实现。
  */
 export function suggestRevisionNumber(parentNumber: string, taken: readonly string[]): string {
@@ -188,6 +196,11 @@ export function needsPolling(card: Pick<CardLike, "state">): boolean {
 }
 
 // ---------------- 项目级 ----------------
+
+/** 新建协同项目后的成功提示；仓库初始化失败时不提示成功（项目页显示失败条与重试）。 */
+export function createdProjectNotice(repoStatus: "initializing" | "ready" | "failed" | undefined): string | null {
+  return repoStatus === "failed" ? null : "协同项目已创建";
+}
 
 export function isMemberRole(role: CollabRole | null): boolean {
   return role !== null;

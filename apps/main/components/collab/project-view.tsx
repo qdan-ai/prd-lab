@@ -33,6 +33,7 @@ import {
   flattenCards,
   needsPolling,
   pullCommand,
+  revisionBaseNumber,
   seriesCurrentFinalId,
   suggestRevisionNumber,
   takenNumbers,
@@ -105,8 +106,9 @@ export function CollabProjectView({ project, currentUserId, systemVersionId, can
     }
   };
 
+  // w-full：父级是 flex 列，mx-auto 会让宽度退回内容宽度，长内容在窄屏撑出视口（验收 P-7）
   return (
-    <main className="max-w-[880px] mx-auto px-8 py-10 space-y-6" data-testid="collab-project-page">
+    <main className="w-full max-w-[880px] mx-auto px-4 sm:px-8 py-10 space-y-6" data-testid="collab-project-page">
       <CollabProjectHeader
         project={project}
         info={info}
@@ -162,7 +164,7 @@ export function CollabProjectView({ project, currentUserId, systemVersionId, can
               setCreateTarget({
                 kind: "revision",
                 source: { id: c.id, number: c.number, name: c.name },
-                suggestedNumber: suggestRevisionNumber(c.number, takenNumbers(groups)),
+                suggestedNumber: suggestRevisionNumber(revisionBaseNumber(groups, c), takenNumbers(groups)),
               })
             }
           />
@@ -302,7 +304,7 @@ export function CollabProjectHeader({
   return (
     <section className="space-y-3" data-testid="collab-project-header">
       <div className="flex items-start justify-between gap-4 flex-wrap">
-        <div className="min-w-0">
+        <div className="min-w-0 max-w-full">
           <div className="flex items-center gap-2 flex-wrap">
             <h1 className="text-[20px] font-semibold tracking-tight text-ink-900 truncate">{project.name}</h1>
             <CollabChip />
@@ -321,7 +323,8 @@ export function CollabProjectHeader({
             )}
           </p>
         </div>
-        <div className="flex items-center gap-1.5 shrink-0 flex-wrap">
+        {/* 窄屏时操作区整体换到下一行，按钮再按需换行 */}
+        <div className="flex items-center gap-1.5 flex-wrap min-w-0" data-testid="collab-project-actions">
           {isMember && ready ? (
             <Button variant="primary" size="md" onClick={onNewVersion} data-testid="collab-new-version">
               <Plus size={13} strokeWidth={2.25} />

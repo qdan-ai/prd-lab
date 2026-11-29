@@ -466,18 +466,69 @@ export function attachDirectory(cwd: string, endpoint: string, project: CollabPr
   return { rcWritten: true, remote };
 }
 
-/** 状态动作：submit / withdraw / approve / return（只调服务端，规则在服务端）。 */
+/** `--expected-rev` 原文 → 非负整数；不合规报参数错误。 */
+export function parseExpectedRev(raw: string | undefined): number | undefined {
+  if (raw === undefined) return undefined;
+  if (!/^\d+$/.test(raw.trim())) throw new CollabOpError(400, "validation_error", `--expected-rev 必须是非负整数，收到「${raw}」`);
+  return Number(raw.trim());
+}
+
+/**
+ * 状态动作：submit / withdraw / approve / return（只调服务端，规则在服务端）。
+ *
+ * 乐观锁：给了 expectedRev 就原样交给服务端（与当前 rev 不符时先在本地报清楚，不发写请求）；
+ * 没给时用刚读到的 rev，并在结果里写明本次动作针对的冻结提交（submittedOid），避免审核了一份、通过另一份而不自知。
+ */
 export async function collabVersionAction(
   client: ApiClient,
   vid: string,
   action: "submit" | "withdraw" | "approve" | "return",
   body: (detail: VersionDetailResponse) => Record<string, unknown>,
+  opts: { expectedRev?: number } = {},
 ) {
   const detail = await requireCollabVersion(client, vid);
+  const current = detail.version.rev;
+  const staleHint = `请先 prd version review ${vid} 重新查看内容与 rev`;
+  if (opts.expectedRev !== undefined && opts.expectedRev !== current) {
+    throw new CollabOpError(
+      409,
+      "state_changed",
+      `版本已变化：你给的 rev=${opts.expectedRev}，当前 rev=${current}（状态：${STATE_LABEL[detail.version.state]}，内容提交 ${detail.version.headOid.slice(0, 12)}）。${staleHint}`,
+      { expectedRev: opts.expectedRev, rev: current, state: detail.version.state, headOid: detail.version.headOid },
+    );
+  }
+  const expectedRev = opts.expectedRev ?? current;
   const res = await client.postJson<ActionResponse>(COLLAB_API.versionAction(vid, action), {
-    expectedRev: detail.version.rev,
     ...body(detail),
+    expectedRev,
   });
-  if ((res.status !== 200 && res.status !== 202) || !res.data) fail(res);
-  return { detail, response: res.data, status: res.status };
+  if ((res.status !== 200 && res.status !== 202) || !res.data) {
+    if (res.error?.error_code === "state_changed") {
+      throw new CollabOpError(res.status, "state_changed", `${res.error.message ?? "版本已变化"}（本次使用 rev=${expectedRev}）。${staleHint}`);
+    }
+    fail(res);
+  }
+  // 冻结提交：申请看动作后的版本（冻结值 / 创建者直接定稿的提交）；通过、退回看动作前的待审核版本
+  const submittedOid = action === "submit" ? res.data.version.headOid : action === "withdraw" ? null : detail.version.headOid;
+  return { detail, response: res.data, status: res.status, expectedRev, expectedRevGiven: opts.expectedRev !== undefined, submittedOid };
+}
+
+/** `prd version review`：只读，给审核人看内容、rev、冻结提交、索引检查与差异。 */
+export async function collabVersionReview(client: ApiClient, vid: string) {
+  const detail = await requireCollabVersion(client, vid);
+  const diffRes = await client.get<{ base: string; head: string; files: Array<{ status: string; path: string; oldPath?: string }> }>(
+    `/api/collab/v1/versions/${vid}/diff`,
+  );
+  return {
+    kind: "collab" as const,
+    version: detail.version,
+    targetRef: detail.targetRef,
+    rev: detail.version.rev,
+    state: detail.version.state,
+    submittedOid: detail.version.state === "pending" || detail.version.state === "finalizing" ? detail.version.headOid : null,
+    headOid: detail.version.headOid,
+    indexReport: detail.indexReport,
+    lastAttempt: detail.lastAttempt,
+    diff: diffRes.status === 200 && diffRes.data ? diffRes.data : null,
+  };
 }

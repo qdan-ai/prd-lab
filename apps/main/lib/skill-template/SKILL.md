@@ -398,15 +398,24 @@ prd push --json --change-note "<提交说明>" [--project <项目ID>] [--version
 
 ### D-3 · 审核（仅项目创建者）
 
-1. `prd list versions <项目ID> --json`，找 `state` 为 `pending` 的版本，把编号、名称、描述给用户看
-2. 通过：先复述"通过后它会成为正式内容并打上定稿标签"，用户确认后：
+1. `prd list versions <项目ID> --json`，找 `state` 为 `pending` 的版本
+2. 先看内容，记下 `rev`：
 
    ```bash
-   prd version approve <版本ID> --json
+   prd version review <版本ID> --json
    ```
 
-   返回 `result: executing` 表示定稿还在处理，稍后再 `prd list versions` 看结果
-3. 退回：问清原因后 `prd version return <版本ID> --reason "<原因>" --json`
+   把编号、名称、描述、冻结提交（`submittedOid` 前 12 位）、改动文件（`diff.files`）和索引检查（`indexReport`）给用户看
+3. 通过：先复述"通过后它会成为正式内容并打上定稿标签（冻结提交 <前 12 位>）"，用户确认后**带上第 2 步的 rev**：
+
+   ```bash
+   prd version approve <版本ID> --expected-rev <rev> --json
+   ```
+
+   - 返回 `result: executing` 表示定稿还在处理，稍后再 `prd list versions` 看结果
+   - 返回 `state_changed` 说明你看完之后作者又撤回、改动或重新申请了：**不要**去掉 `--expected-rev` 重试，回到第 2 步重新 review，让用户再看一遍
+4. 退回：问清原因后 `prd version return <版本ID> --expected-rev <rev> --reason "<原因>" --json`
+5. 回复里带上结果中的 `submittedOid` 前 12 位，说明通过（或退回）的是哪一份内容
 
 ### D-4 · 拉取定稿 / 新建项目 / 修订 / 分享
 
@@ -429,6 +438,7 @@ prd push --json --change-note "<提交说明>" [--project <项目ID>] [--version
 | `change_note_required` | 问一句提交说明后重发 |
 | `merge_conflict` | 见 D-1 步骤 4 |
 | `behind_target` | 先推送一次（自动同步），再申请定稿 |
+| `state_changed` | 版本在你查看之后变了（rev 不符）：重新 `prd version review <版本ID>` 给用户看，再带新的 `--expected-rev` 操作 |
 | `not_member` / `forbidden_role` | 不是项目成员、不是版本作者，或不是项目创建者（审核）：告诉用户找项目负责人 |
 | `not_git_repo` | 见 D-1 步骤 1 |
 | `unsupported_project_kind` | 这是旧项目：改走工作流 A / B / C |

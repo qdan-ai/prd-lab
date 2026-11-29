@@ -21,7 +21,16 @@ import {
   type VersionDetailResponse,
   type VersionListResponse,
 } from "../lib/collab-api";
-import { attachDirectory, collabPull, collabPush, collabVersionAction, type Ask, type CollabPushResult } from "../lib/collab-ops";
+import {
+  attachDirectory,
+  collabPull,
+  collabPush,
+  collabVersionAction,
+  collabVersionReview,
+  parseExpectedRev,
+  type Ask,
+  type CollabPushResult,
+} from "../lib/collab-ops";
 import { readCollabRc, writeCollabRc } from "../lib/collab-rc";
 import { answerCredential, parseCredentialInput } from "../lib/git-credential";
 import { runMcpServer } from "../lib/mcp";
@@ -284,8 +293,50 @@ function actionText(action: string, r: ActionResponse): string {
   }
 }
 
-function printAction(action: string, r: ActionResponse, opts: OutputOptions): void {
-  outputResult({ kind: "collab" as const, ...r }, opts, (d) => actionText(action, d));
+type ActionRun = { response: ActionResponse; expectedRev: number; expectedRevGiven: boolean; submittedOid: string | null };
+
+const FROZEN_VERB: Record<string, string> = { submit: "申请", approve: "通过", return: "退回" };
+
+function printAction(action: string, r: ActionRun, opts: OutputOptions): void {
+  const extra =
+    action in FROZEN_VERB ? { submittedOid: r.submittedOid, expectedRev: r.expectedRev, expectedRevGiven: r.expectedRevGiven } : {};
+  outputResult({ kind: "collab" as const, ...r.response, ...extra }, opts, (d) => {
+    const lines = [actionText(action, d)];
+    if (action in FROZEN_VERB && r.submittedOid) {
+      lines.push(
+        `      本次${FROZEN_VERB[action]}的冻结提交为 ${r.submittedOid.slice(0, 12)}（rev=${r.expectedRev}${r.expectedRevGiven ? "，按 --expected-rev" : "，未指定 --expected-rev，用的是刚读到的 rev"}）`,
+      );
+    }
+    return lines.join("\n");
+  });
+}
+
+function expectedRevOf(opts: { expectedRev?: unknown }) {
+  return parseExpectedRev(rawFlag("expected-rev", opts.expectedRev));
+}
+
+function printReview(r: Awaited<ReturnType<typeof collabVersionReview>>, opts: OutputOptions): void {
+  outputResult(r, opts, (d) => {
+    const v = d.version;
+    const lines = [
+      `${v.number} "${v.name}"  [${STATE_LABEL[v.state]}]  by=${v.author.name}  rev=${d.rev}`,
+      d.submittedOid ? `冻结提交：${d.submittedOid.slice(0, 12)}（${d.submittedOid}）` : `当前内容提交：${d.headOid.slice(0, 12)}`,
+      `目标线：${d.targetRef}`,
+    ];
+    if (v.goal) lines.push(`目标：${v.goal}`);
+    if (v.description.length) lines.push("描述：", describeItems(v.description));
+    if (d.indexReport) {
+      lines.push(d.indexReport.ok ? "项目索引检查：通过" : "项目索引检查（不合格，通过时会被退回）：");
+      for (const p of d.indexReport.problems) lines.push(`- ${p.message}${p.path ? `（${p.path}）` : ""}`);
+    }
+    if (d.diff) {
+      lines.push(`改动文件（${d.diff.files.length}）：`);
+      for (const f of d.diff.files.slice(0, 50)) lines.push(`  ${f.status}  ${f.oldPath ? `${f.oldPath} → ` : ""}${f.path}`);
+      if (d.diff.files.length > 50) lines.push(`  …… 另有 ${d.diff.files.length - 50} 个文件`);
+    }
+    if (v.state === "pending") lines.push(`通过：prd version approve ${v.id} --expected-rev ${d.rev}`, `退回：prd version return ${v.id} --expected-rev ${d.rev} --reason "<原因>"`);
+    return lines.join("\n");
+  });
 }
 
 export function registerCollabCommands(cli: CAC): void {
@@ -322,16 +373,23 @@ export function registerCollabCommands(cli: CAC): void {
     .command("version submit <vid>", "协同项目：申请定稿（附最终描述；创建者自己的版本直接定稿）")
     .option("--description <text>", "最终描述：每行一条，可带「新增: / 调整: / 修复:」；缺省沿用当前描述")
     .option("--op-id <id>", "重试时传同一个 opId，避免重复操作")
+    .option("--expected-rev <n>", "乐观锁：只在版本 rev 仍为 n 时申请（缺省用刚读到的 rev）")
     .option("--json", "输出单行 JSON")
-    .action(async (vid: string, opts: OutputOptions & { description?: string; opId?: string }) => {
+    .action(async (vid: string, opts: OutputOptions & { description?: string; opId?: string; expectedRev?: unknown }) => {
       const client = readClientOrExit();
       const r = await runCollab(opts, () =>
-        collabVersionAction(client, vid, "submit", (d) => ({
-          description: parseDescriptionArg(rawFlag("description", opts.description)) ?? d.version.description ?? [],
-          opId: rawFlag("op-id", opts.opId) ?? newOpId(),
-        })),
+        collabVersionAction(
+          client,
+          vid,
+          "submit",
+          (d) => ({
+            description: parseDescriptionArg(rawFlag("description", opts.description)) ?? d.version.description ?? [],
+            opId: rawFlag("op-id", opts.opId) ?? newOpId(),
+          }),
+          { expectedRev: expectedRevOf(opts) },
+        ),
       );
-      printAction("submit", r.response, opts);
+      printAction("submit", r, opts);
     });
 
   cli
@@ -340,33 +398,45 @@ export function registerCollabCommands(cli: CAC): void {
     .action(async (vid: string, opts: OutputOptions) => {
       const client = readClientOrExit();
       const r = await runCollab(opts, () => collabVersionAction(client, vid, "withdraw", () => ({})));
-      printAction("withdraw", r.response, opts);
+      printAction("withdraw", r, opts);
     });
 
   cli
     .command("version approve <vid>", "协同项目：审核通过并定稿（仅项目创建者）")
     .option("--op-id <id>", "重试时传同一个 opId，避免重复定稿")
+    .option("--expected-rev <n>", "乐观锁：只在版本 rev 仍为 n 时通过（先 prd version review 看内容与 rev）")
     .option("--json", "输出单行 JSON")
-    .action(async (vid: string, opts: OutputOptions & { opId?: string }) => {
+    .action(async (vid: string, opts: OutputOptions & { opId?: string; expectedRev?: unknown }) => {
       const client = readClientOrExit();
       const r = await runCollab(opts, () =>
-        collabVersionAction(client, vid, "approve", () => ({ opId: rawFlag("op-id", opts.opId) ?? newOpId() })),
+        collabVersionAction(client, vid, "approve", () => ({ opId: rawFlag("op-id", opts.opId) ?? newOpId() }), {
+          expectedRev: expectedRevOf(opts),
+        }),
       );
-      printAction("approve", r.response, opts);
+      printAction("approve", r, opts);
+    });
+
+  cli
+    .command("version review <vid>", "协同项目：查看待审核版本的内容、rev、冻结提交、索引检查与改动文件（只读）")
+    .option("--json", "输出单行 JSON")
+    .action(async (vid: string, opts: OutputOptions) => {
+      const client = readClientOrExit();
+      printReview(await runCollab(opts, () => collabVersionReview(client, vid)), opts);
     });
 
   cli
     .command("version return <vid>", "协同项目：退回定稿申请（仅项目创建者，需填原因）")
     .option("--reason <text>", "退回原因（必填）")
+    .option("--expected-rev <n>", "乐观锁：只在版本 rev 仍为 n 时退回")
     .option("--json", "输出单行 JSON")
-    .action(async (vid: string, opts: OutputOptions & { reason?: string }) => {
+    .action(async (vid: string, opts: OutputOptions & { reason?: string; expectedRev?: unknown }) => {
       const client = readClientOrExit();
       const r = await runCollab(opts, async () => {
         const reason = (rawFlag("reason", opts.reason) ?? "").trim();
         if (!reason) throw new CollabOpError(400, "validation_error", "--reason 必填");
-        return collabVersionAction(client, vid, "return", () => ({ reason }));
+        return collabVersionAction(client, vid, "return", () => ({ reason }), { expectedRev: expectedRevOf(opts) });
       });
-      printAction("return", r.response, opts);
+      printAction("return", r, opts);
     });
 
   cli

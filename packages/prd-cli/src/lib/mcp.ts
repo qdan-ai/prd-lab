@@ -28,8 +28,9 @@ function s(a: Record<string, unknown>, k: string): string | undefined {
   return v === undefined || v === null || v === "" ? undefined : String(v);
 }
 
+/** 选项一律写成 `--flag=value`：值以 `-` 开头也不会被当成另一个选项。 */
 function opt(flag: string, v: string | undefined): string[] {
-  return v === undefined ? [] : [flag, v];
+  return v === undefined ? [] : [`${flag}=${v}`];
 }
 
 function need(a: Record<string, unknown>, k: string): string {
@@ -38,7 +39,24 @@ function need(a: Record<string, unknown>, k: string): string {
   return v;
 }
 
+/** 位置参数：以 `-` 开头的值会被 CLI 当成选项，直接报参数错误，不放进 argv。 */
+function checkPositional(k: string, v: string): string {
+  if (v.startsWith("-")) throw new McpArgError(`参数 ${k} 不能以 - 开头：${v}`);
+  return v;
+}
+
+function pos(a: Record<string, unknown>, k: string): string {
+  return checkPositional(k, need(a, k));
+}
+
+function optPos(a: Record<string, unknown>, k: string): string[] {
+  const v = s(a, k);
+  return v === undefined ? [] : [checkPositional(k, v)];
+}
+
 class McpArgError extends Error {}
+
+const REV = { type: "integer", description: "乐观锁：版本 rev（来自 review_version）；与当前不符时拒绝，缺省用刚读到的 rev 并在结果里写明冻结提交" };
 
 const DIR = str("工作目录（绝对路径；默认为 prd mcp 启动时的目录）");
 
@@ -53,13 +71,13 @@ export const TOOLS: Tool[] = [
     name: "list_versions",
     description: "列出项目下的方案（普通项目）或版本卡（协同项目：编号、状态、作者、是否落后）",
     inputSchema: { type: "object", properties: { projectId: str("项目 ID") }, required: ["projectId"] },
-    argv: (a) => ["list", "versions", need(a, "projectId"), "--json"],
+    argv: (a) => ["list", "versions", pos(a, "projectId"), "--json"],
   },
   {
     name: "list_snapshots",
     description: "列出普通项目某方案下的版本时间轴",
     inputSchema: { type: "object", properties: { versionId: str("方案 ID") }, required: ["versionId"] },
-    argv: (a) => ["list", "snapshots", need(a, "versionId"), "--json"],
+    argv: (a) => ["list", "snapshots", pos(a, "versionId"), "--json"],
   },
   {
     name: "create_project",
@@ -72,7 +90,7 @@ export const TOOLS: Tool[] = [
     argv: (a) => [
       "project",
       "create",
-      need(a, "name"),
+      pos(a, "name"),
       ...opt("--visibility", s(a, "visibility")),
       ...(s(a, "type") === "collab" ? ["--type", "collab"] : []),
       "--json",
@@ -97,8 +115,8 @@ export const TOOLS: Tool[] = [
     argv: (a) => [
       "version",
       "create",
-      need(a, "projectId"),
-      need(a, "name"),
+      pos(a, "projectId"),
+      pos(a, "name"),
       ...opt("--number", s(a, "number")),
       ...opt("--goal", s(a, "goal")),
       ...opt("--description", s(a, "description")),
@@ -123,7 +141,7 @@ export const TOOLS: Tool[] = [
     },
     argv: (a) => [
       "push",
-      ...(s(a, "dir") ? [s(a, "dir")!] : []),
+      ...optPos(a, "dir"),
       ...opt("--change-note", s(a, "changeNote")),
       ...(a.autoNote === true ? ["--auto-note"] : []),
       ...opt("--project", s(a, "project")),
@@ -137,41 +155,82 @@ export const TOOLS: Tool[] = [
     name: "pull",
     description: "协同项目：取出正式内容，或把当前版本目标线的最新内容合入（冲突交给用户）",
     inputSchema: { type: "object", properties: { dir: DIR, project: str("协同项目 ID 或名称"), version: str("版本编号或 ID") } },
-    argv: (a) => ["pull", ...(s(a, "dir") ? [s(a, "dir")!] : []), ...opt("--project", s(a, "project")), ...opt("--version", s(a, "version")), "--json"],
+    argv: (a) => ["pull", ...optPos(a, "dir"), ...opt("--project", s(a, "project")), ...opt("--version", s(a, "version")), "--json"],
   },
   {
     name: "submit_version",
     description: "协同项目：申请定稿（附最终描述；创建者自己的版本直接定稿）",
     inputSchema: {
       type: "object",
-      properties: { versionId: str("版本 ID"), description: str("最终描述，每行一条"), opId: str("重试时传同一个 opId") },
+      properties: {
+        versionId: str("版本 ID"),
+        description: str("最终描述，每行一条"),
+        opId: str("重试时传同一个 opId"),
+        expectedRev: REV,
+      },
       required: ["versionId"],
     },
-    argv: (a) => ["version", "submit", need(a, "versionId"), ...opt("--description", s(a, "description")), ...opt("--op-id", s(a, "opId")), "--json"],
+    argv: (a) => [
+      "version",
+      "submit",
+      pos(a, "versionId"),
+      ...opt("--description", s(a, "description")),
+      ...opt("--op-id", s(a, "opId")),
+      ...opt("--expected-rev", s(a, "expectedRev")),
+      "--json",
+    ],
   },
   {
     name: "withdraw_version",
     description: "协同项目：撤回定稿申请",
     inputSchema: { type: "object", properties: { versionId: str("版本 ID") }, required: ["versionId"] },
-    argv: (a) => ["version", "withdraw", need(a, "versionId"), "--json"],
+    argv: (a) => ["version", "withdraw", pos(a, "versionId"), "--json"],
+  },
+  {
+    name: "review_version",
+    description: "协同项目：查看待审核版本的内容、rev、冻结提交、索引检查与改动文件（只读；审核前先调它拿 rev）",
+    inputSchema: { type: "object", properties: { versionId: str("版本 ID") }, required: ["versionId"] },
+    argv: (a) => ["version", "review", pos(a, "versionId"), "--json"],
   },
   {
     name: "approve_version",
-    description: "协同项目：审核通过并定稿（仅项目创建者）",
-    inputSchema: { type: "object", properties: { versionId: str("版本 ID"), opId: str("重试时传同一个 opId") }, required: ["versionId"] },
-    argv: (a) => ["version", "approve", need(a, "versionId"), ...opt("--op-id", s(a, "opId")), "--json"],
+    description: "协同项目：审核通过并定稿（仅项目创建者）。先 review_version，再带 expectedRev 通过",
+    inputSchema: {
+      type: "object",
+      properties: { versionId: str("版本 ID"), opId: str("重试时传同一个 opId"), expectedRev: REV },
+      required: ["versionId"],
+    },
+    argv: (a) => [
+      "version",
+      "approve",
+      pos(a, "versionId"),
+      ...opt("--op-id", s(a, "opId")),
+      ...opt("--expected-rev", s(a, "expectedRev")),
+      "--json",
+    ],
   },
   {
     name: "return_version",
     description: "协同项目：退回定稿申请（仅项目创建者）",
-    inputSchema: { type: "object", properties: { versionId: str("版本 ID"), reason: str("退回原因") }, required: ["versionId", "reason"] },
-    argv: (a) => ["version", "return", need(a, "versionId"), "--reason", need(a, "reason"), "--json"],
+    inputSchema: {
+      type: "object",
+      properties: { versionId: str("版本 ID"), reason: str("退回原因"), expectedRev: REV },
+      required: ["versionId", "reason"],
+    },
+    argv: (a) => [
+      "version",
+      "return",
+      pos(a, "versionId"),
+      ...opt("--reason", need(a, "reason")),
+      ...opt("--expected-rev", s(a, "expectedRev")),
+      "--json",
+    ],
   },
   {
     name: "share_list",
     description: "查询分享链接：普通项目传方案 ID，协同项目传项目 ID（项目级）；在项目目录内可省略",
     inputSchema: { type: "object", properties: { target: str("方案 ID 或协同项目 ID"), dir: DIR } },
-    argv: (a) => ["share", "list", ...(s(a, "target") ? [s(a, "target")!] : []), "--json"],
+    argv: (a) => ["share", "list", ...optPos(a, "target"), "--json"],
   },
   {
     name: "share_create",
@@ -183,7 +242,7 @@ export const TOOLS: Tool[] = [
     argv: (a) => [
       "share",
       "create",
-      ...(s(a, "target") ? [s(a, "target")!] : []),
+      ...optPos(a, "target"),
       ...opt("--password", s(a, "password")),
       ...(a.random === true ? ["--random"] : []),
       ...(a.rotate === true ? ["--rotate"] : []),
@@ -194,7 +253,7 @@ export const TOOLS: Tool[] = [
     name: "share_revoke",
     description: "撤销分享链接",
     inputSchema: { type: "object", properties: { shareId: str("分享 ID") }, required: ["shareId"] },
-    argv: (a) => ["share", "revoke", need(a, "shareId"), "--json"],
+    argv: (a) => ["share", "revoke", pos(a, "shareId"), "--json"],
   },
 ];
 
@@ -235,9 +294,9 @@ export async function callTool(name: string, args: Record<string, unknown>, exec
   // dir 先换成绝对路径：子进程就在该目录运行（.prdrc.json 等以它为准），push / pull 也把它作为位置参数
   const a: Record<string, unknown> = { ...(args ?? {}) };
   const dir = s(a, "dir");
-  if (dir !== undefined) a.dir = resolve(defaultCwd, dir);
   let argv: string[];
   try {
+    if (dir !== undefined) a.dir = resolve(defaultCwd, checkPositional("dir", dir));
     argv = tool.argv(a);
   } catch (e) {
     if (e instanceof McpArgError) return { content: [{ type: "text", text: e.message }], isError: true };

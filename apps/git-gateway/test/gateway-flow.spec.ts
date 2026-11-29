@@ -1,5 +1,8 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
+import { existsSync, writeFileSync } from "node:fs";
+import path from "node:path";
 import { eq } from "drizzle-orm";
 import { collabFinalAttempts, collabRepos, collabVersions, db } from "@prd-lab/core";
 import type { TestHooks } from "../src/context";
@@ -215,6 +218,31 @@ describe("AC-6 推送进行中申请（竞态注入）", () => {
     open();
     expect((await push).code).toBe(0);
     expect((await getVersionRow(v)).state).toBe("draft");
+  });
+});
+
+describe("推送持锁后中断（评审 O2）", () => {
+  it("钩子放行后 receive-pack 被杀、留下引用锁：释放项目锁前清理，之后同一分支可再次推送", async () => {
+    const { pid, mainOid } = await setup();
+    const v = await newVersion(gw.port, pid, carol, { number: "V1", baseOid: mainOid });
+    const wc = await cloneVersion(gw.port, pid, carol, v);
+    const lockFile = path.join(dataDir, `${pid}.git`, "refs/heads/versions", `${v}.lock`);
+    hooks.onPushLocked = async () => {
+      writeFileSync(lockFile, ""); // 模拟 receive-pack 写引用途中被杀留下的锁
+      const ps = execFileSync("ps", ["-axo", "pid=,command="], { encoding: "utf8" });
+      for (const line of ps.split("\n")) {
+        if (line.includes("receive-pack") && line.includes(`${pid}.git`)) process.kill(Number(line.trim().split(/\s+/)[0]), "SIGKILL");
+      }
+    };
+    await commitFiles(wc, { "a.md": "1\n" }, "被中断的推送");
+    expect((await pushVersion(wc, v)).code).not.toBe(0);
+    delete hooks.onPushLocked;
+    // 项目锁释放（在清理之后）即可再次取得
+    await gw.ctx.locks.withLock(pid, 5000, async () => {});
+    expect(existsSync(lockFile)).toBe(false);
+    const again = await pushVersion(wc, v);
+    expect(again.code, again.stderr).toBe(0);
+    expect(bareRevParse(dataDir, pid, `refs/heads/versions/${v}`)).toBe(await gitOk(wc, ["rev-parse", "HEAD"]));
   });
 });
 

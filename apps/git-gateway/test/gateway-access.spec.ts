@@ -2,6 +2,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vites
 
 vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 });
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
+import http from "node:http";
 import path from "node:path";
 import { eq } from "drizzle-orm";
 import { apiTokens, db, projectMembers, projects, users } from "@prd-lab/core";
@@ -46,7 +47,7 @@ beforeEach(async () => {
 });
 
 describe("AC-1 建库与初始提交", () => {
-  it("main 指向空树初始提交；同 requestId 重试幂等；不同 requestId 冲突", async () => {
+  it("main 指向空树初始提交；同项目重试（同或不同 requestId）幂等且不重建", async () => {
     const pid = await createCollabProject(owner);
     const first = await rpc(gw.port, "POST", `/repos/${pid}/init`, { requestId: "r-1" });
     expect(first.status).toBe(200);
@@ -58,9 +59,11 @@ describe("AC-1 建库与初始提交", () => {
 
     const again = await rpc(gw.port, "POST", `/repos/${pid}/init`, { requestId: "r-1" });
     expect(again.body).toEqual({ mainOid: first.body.mainOid, created: false });
+    // 主站重放 / 重试初始化会带新的 requestId：同项目仍按幂等成功，不重建（评审 M1）
     const other = await rpc(gw.port, "POST", `/repos/${pid}/init`, { requestId: "r-2" });
-    expect(other.status).toBe(409);
-    expect(other.body.error_code).toBe("idempotency_conflict");
+    expect(other.status).toBe(200);
+    expect(other.body).toEqual({ mainOid: first.body.mainOid, created: false });
+    expect(bareGit(dataDir, pid, ["rev-list", "--count", "main"]).stdout).toBe("1");
   });
 
   it("半成品仓库（没有 main）在无版本时重建；非协同项目 404", async () => {
@@ -143,6 +146,34 @@ describe("T4 认证、门禁与路径白名单 / AC-14 Git 部分", () => {
     expect((await fetch(u("/objects/info/packs"), { headers: h })).status).toBe(404);
     expect((await fetch(u("/git-upload-pack"), { headers: h })).status).toBe(404); // GET 不放行
     expect((await fetch(`http://127.0.0.1:${gw.port}/git/../../etc/passwd`, { headers: h })).status).toBe(404);
+  });
+});
+
+describe("分流只看原始路径（评审 O1）", () => {
+  function rawGet(p: string): Promise<number> {
+    return new Promise((resolve, reject) => {
+      const r = http.request({ host: "127.0.0.1", port: gw.port, path: p, method: "GET", headers: { "x-collab-internal-secret": "gw-test-internal-secret" } }, (res) => {
+        res.resume();
+        resolve(res.statusCode ?? 0);
+      });
+      r.on("error", reject);
+      r.end();
+    });
+  }
+  it("/git/ 下的反斜杠与 ..（含 %2e%2e）路径到不了内部路由", async () => {
+    const { pid } = await initProject(gw.port, owner);
+    expect(await rawGet(`/internal/v1/repos/${pid}/refs`)).toBe(200);
+    for (const p of [
+      `/git/..\\internal/v1/repos/${pid}/refs`,
+      `/git/%2e%2e/internal/v1/repos/${pid}/refs`,
+      `/git/%2E%2e/internal/v1/repos/${pid}/refs`,
+      `/git/.%2e/internal/v1/repos/${pid}/refs`,
+      `/git/%5c../internal/v1/repos/${pid}/refs`,
+    ]) {
+      expect(await rawGet(p), p).toBe(400);
+    }
+    // /git/ 开头的合法形状之外一律 404，永远不进 /internal
+    expect(await rawGet(`/git/x/internal/v1/repos/${pid}/refs`)).toBe(404);
   });
 });
 

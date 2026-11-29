@@ -120,14 +120,17 @@ export async function initRepo(ctx: Ctx, projectId: string, body: { requestId?: 
     if (existsSync(dir)) {
       const main = await ctx.git.revParse(dir, MAIN_REF);
       if (main) {
+        // 仓库已建成：只要平台初始提交标明的是本项目，就按幂等成功返回（不比 requestId——主站重放与重试会用新的
+        // requestId，项目 ID 本身全局唯一）。已有本地历史的仓库合并后 main 可能有多个根，逐个找平台初始提交。
         const roots = (await ctx.git.ok(dir, ["rev-list", "--max-parents=0", MAIN_REF])).split("\n").filter(Boolean);
-        const root = roots[roots.length - 1]!;
-        const msg = await ctx.git.ok(dir, ["log", "-1", "--format=%B", root]);
-        if (msg.includes(`Prd-Lab-Request: ${requestId}`) && msg.includes(`Prd-Lab-Project: ${projectId}`)) {
-          await writeRepoConfig(ctx, dir);
-          return { mainOid: main, created: false };
+        for (const root of roots) {
+          const msg = await ctx.git.ok(dir, ["log", "-1", "--format=%an%n%B", root]);
+          if (msg.startsWith(`${PLATFORM_NAME}\n${INIT_MESSAGE}`) && msg.includes(`Prd-Lab-Project: ${projectId}\n`)) {
+            await writeRepoConfig(ctx, dir);
+            return { mainOid: main, created: false };
+          }
         }
-        throw new GatewayFail("idempotency_conflict", "仓库已由另一次初始化请求创建", { requestId });
+        throw new GatewayFail("idempotency_conflict", "仓库已存在，但找不到本项目的平台初始提交，需人工处理");
       }
       // 残留的半成品（没有 main）：只在项目还没有任何版本时清理重建
       const [{ n }] = (await db.select({ n: count() }).from(collabVersions).where(eq(collabVersions.projectId, projectId))) as [{ n: number }];

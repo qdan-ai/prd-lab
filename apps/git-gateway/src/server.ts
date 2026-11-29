@@ -107,6 +107,12 @@ async function repoProjectIds(gitDataDir: string): Promise<string[]> {
   });
 }
 
+/** 原始路径含反斜杠（含 %5c），或有 `..` 段（含 %2e 编码，大小写不敏感）→ 直接 400。 */
+export function isSuspiciousPath(raw: string): boolean {
+  if (raw.includes("\\") || /%5c/i.test(raw)) return true;
+  return raw.split("/").some((seg) => seg.replace(/%2e/gi, ".") === "..");
+}
+
 export async function createGateway(config: GatewayConfig, hooks: TestHooks = {}): Promise<Gateway> {
   await mkdir(config.gitDataDir, { recursive: true });
   const home = path.join(config.gitDataDir, ".gateway-home");
@@ -130,14 +136,20 @@ export async function createGateway(config: GatewayConfig, hooks: TestHooks = {}
   }
 
   const server = http.createServer((req, res) => {
+    // 分流只看原始路径：WHATWG URL 会把 `\` 当 `/` 并解析 `..`（含 %2e%2e），`/git/..\internal/...` 会被解析成内部路由
+    const raw = (req.url ?? "/").split("?")[0]!;
     const url = new URL(req.url ?? "/", "http://gateway.local");
     void (async () => {
       try {
-        if (url.pathname === "/healthz") return json(res, 200, { ok: true });
-        if (url.pathname === "/internal/hook/pre-receive" && req.method === "POST") return await gitHttp.handleHook(req, res);
+        if (isSuspiciousPath(raw)) return json(res, 400, new GatewayFail("validation_error", "路径不合法").toBody());
+        if (raw.startsWith("/git/")) {
+          if (!isCollabEnabled() || !(await gitHttp.handle(req, res, url))) json(res, 404, new GatewayFail("not_found", "not found").toBody());
+          return;
+        }
+        if (raw === "/healthz") return json(res, 200, { ok: true });
+        if (raw === "/internal/hook/pre-receive" && req.method === "POST") return await gitHttp.handleHook(req, res);
         if (!isCollabEnabled()) return json(res, 404, new GatewayFail("not_found", "not found").toBody());
-        if (url.pathname.startsWith(`${GATEWAY_INTERNAL_PREFIX}/`)) return await handleInternal(ctx, req, res, url);
-        if (await gitHttp.handle(req, res, url)) return;
+        if (raw.startsWith(`${GATEWAY_INTERNAL_PREFIX}/`)) return await handleInternal(ctx, req, res, url);
         json(res, 404, new GatewayFail("not_found", "not found").toBody());
       } catch (e) {
         if (res.headersSent) {

@@ -3,6 +3,7 @@ import { randomBytes, timingSafeEqual } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { canUseCollabGit, getCollabMembership, getCollabProject, isUuid } from "@prd-lab/core";
 import { type Ctx } from "./context";
+import { cleanupStaleLocks } from "./repo-ops";
 import { LockTimeoutError } from "./lock";
 import { checkPush, type RefUpdate } from "./push-check";
 import { authenticateToken } from "./store";
@@ -22,6 +23,8 @@ type PushSession = {
   userId: string;
   closed: boolean;
   release: (() => void) | null;
+  /** 取得项目锁后才登记为在途写引用进程（之前 receive-pack 不可能持有引用锁） */
+  untrack: (() => void) | null;
 };
 
 export class GitHttp {
@@ -100,25 +103,31 @@ export class GitHttp {
     if (typeof proto === "string" && proto) env.GIT_PROTOCOL = proto;
 
     let onClose: (() => void) | null = null;
+    let session: PushSession | null = null;
     if (isReceive) {
       const pushId = randomBytes(16).toString("hex");
-      const s: PushSession = { projectId, userId, closed: false, release: null };
+      const s: PushSession = { projectId, userId, closed: false, release: null, untrack: null };
       this.sessions.set(pushId, s);
-      const untrack = this.ctx.locks.trackWriter(projectId);
       Object.assign(env, {
         PRDLAB_PUSH_ID: pushId,
         PRDLAB_HOOK_URL: this.ctx.hookUrl,
         PRDLAB_HOOK_SECRET: this.ctx.hookSecret,
         PRDLAB_HOOK_TIMEOUT_MS: String(config.lockTimeoutMs + 30_000),
-        PRDLAB_USER_ID: userId,
-        PRDLAB_PROJECT_ID: projectId,
       });
+      session = s;
       onClose = () => {
         s.closed = true;
-        s.release?.();
-        s.release = null;
         this.sessions.delete(pushId);
-        untrack();
+        s.untrack?.();
+        s.untrack = null;
+        const release = s.release;
+        s.release = null;
+        if (!release) return;
+        // 推送已取得项目锁后结束（正常、出错或进程被杀）：释放锁之前清理该仓库残留的引用锁文件。
+        // 锁内不会有其他写引用进程，本推送也已退出登记，所以删除是安全的。
+        void cleanupStaleLocks(this.ctx, projectId)
+          .catch((e) => console.error(`[git-gateway] stale lock cleanup after push failed for ${projectId}:`, e))
+          .finally(release);
       };
     }
 
@@ -139,7 +148,9 @@ export class GitHttp {
     req.pipe(cgi.stdin);
     cgi.stdin.on("error", () => {});
     res.on("close", () => {
-      if (!res.writableFinished) cgi.kill("SIGKILL");
+      // 客户端断开：钩子放行（已持项目锁）后不杀进程，让 receive-pack 自然结束，避免写引用中途被杀留下锁；
+      // 之前的阶段直接结束（receive-pack 读到 EOF 退出，或其钩子回调因会话已关闭被拒）。
+      if (!res.writableFinished && !session?.release) cgi.kill("SIGKILL");
     });
 
     let head = Buffer.alloc(0);
@@ -220,6 +231,7 @@ export class GitHttp {
         return;
       }
       session.release = release;
+      session.untrack = this.ctx.locks.trackWriter(session.projectId);
     } catch (e) {
       if (e instanceof LockTimeoutError) {
         json(res, 200, { ok: false, reason: "repo_busy：正在处理其他操作，请稍后重试。本次推送全部未写入。" });

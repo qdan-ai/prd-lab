@@ -22,7 +22,7 @@ import type {
   TeamVersionRecord,
 } from "./team-contract";
 import { TeamError, validationError } from "./team-errors";
-import { noteClientFormat } from "./team-format";
+import { assertContentFormat, contentFormatForFiles, contentFormatForRecord, noteClientFormat } from "./team-format";
 import { teamGates } from "./team-gate";
 import type { RepoProject } from "./project";
 import { loadUserRefs, userRef } from "./team-read";
@@ -148,6 +148,8 @@ export async function receiveInitBatch(
 
   const release = teamGates.initBatches.acquireOrThrow();
   try {
+    const contentFormat = Math.max(1, ...req.versions.map(v => Math.max(contentFormatForFiles(v.files), contentFormatForRecord(v.record))), ...(req.start ? [contentFormatForFiles(req.start.files)] : []), ...(req.head ? [contentFormatForFiles(req.head.files)] : []));
+    assertContentFormat(contentFormat, clientFormat);
     const sizes = await verifyTeamFileTables(repo.id, [
       ...req.versions.map((v) => ({ key: v.key, files: v.files })),
       ...(req.start ? [{ key: req.start.key, files: req.start.files }] : []),
@@ -171,7 +173,7 @@ export async function receiveInitBatch(
       if (req.start) await replaceStart(ctx, state.startTeamSnapshotId, req.start);
       if (req.head) await replaceHead(ctx, req.head, userId);
       if (req.ids) await tx.update(repoState).set({ idLedger: req.ids }).where(eq(repoState.projectId, repo.id));
-      await noteClientFormat(repo.id, clientFormat, tx);
+      await noteClientFormat(repo.id, contentFormat, tx);
       return { initId: teamVersionId, batchSeq: req.batchSeq, received };
     });
   } finally {

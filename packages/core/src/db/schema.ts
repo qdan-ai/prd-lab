@@ -231,6 +231,9 @@ export const shareLinks = mysqlTable(
     // NULL = 无密码分享（点开直接看）；非 NULL = bcrypt hash。密码为可选项，默认无。
     passwordHash: varchar("password_hash", { length: 255 }),
     passwordVersion: int("password_version").notNull().default(1),
+    // 仓库项目的项目级链接：访问密码的密文（share-password/cipher.ts，绑定链接号与 password_version），
+    // 供创建者与现任团队成员取回；其他链接、无密码、撤销后为 NULL。
+    passwordCipher: text("password_cipher"),
     createdBy: varchar("created_by", { length: 36 })
       .notNull()
       .references(() => users.id, { onDelete: "restrict" }),
@@ -487,6 +490,8 @@ export const mergeRequests = mysqlTable(
     createdAt: datetimeFsp("created_at").notNull().default(nowDefault()),
     // 合入时的改名对照表（元素号 → 块文件 / 便签文件名、状态号的原值与新值）；没有改名为空
     renumberMap: json("renumber_map"),
+    docIdentity: json("doc_identity"),
+    contentFormat: int("content_format").notNull().default(1),
   },
   (t) => [
     unique("merge_requests_project_seq_unique").on(t.projectId, t.seq),

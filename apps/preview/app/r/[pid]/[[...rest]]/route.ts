@@ -188,13 +188,13 @@ async function dispatch(
     if (found.status !== "ok") return keyError(found.status);
     const file = await findSnapshotFile(found.snapshotId, relPath);
     if (!file) return text(404, "file not found", { "X-Repo-Error": "file_not_found" });
-    return streamObject(file.s3Key, file.contentType);
+    return streamObject(file.s3Key, file.contentType, /^card-attachments\/files\/[a-f0-9]{64}$/.test(relPath));
   }
 
   return text(404, "not found");
 }
 
-async function streamObject(s3Key: string, contentType: string): Promise<Response> {
+async function streamObject(s3Key: string, contentType: string, attachment = false): Promise<Response> {
   const obj = await getObjectStream(s3Key);
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const webStream = (obj.stream as any).toWeb
@@ -207,7 +207,9 @@ async function streamObject(s3Key: string, contentType: string): Promise<Respons
         },
       });
   const headers: Record<string, string> = {
-    "Content-Type": contentType,
+    "Content-Type": attachment ? "application/octet-stream" : contentType,
+    "X-Content-Type-Options": "nosniff",
+    ...(attachment ? { "Content-Disposition": "attachment" } : {}),
     // 版本内容按 key 不可变；HTML 不缓存，与 /p/ 一致
     "Cache-Control": contentType.startsWith("text/html")
       ? "private, no-store"

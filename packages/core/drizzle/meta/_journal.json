@@ -68,8 +68,22 @@
     {
       "idx": 9,
       "version": "5",
+      "when": 1793336373854,
+      "tag": "0009_share_password_cipher",
+      "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "5",
+      "when": 1793500000000,
+      "tag": "0010_team_content_format",
+      "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "5",
       "when": 1795963394599,
-      "tag": "0009_collab_project",
+      "tag": "0011_collab_project",
       "breakpoints": true
     }
   ]

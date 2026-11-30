@@ -1,0 +1,10 @@
+{
+  "name": "gcanvas-viewer",
+  "gcanvasCommit": "b59bf2aa796f534d9eb7dee2d9be3c77d8a020b4",
+  "builtAt": "2026-10-30T05:28:19.438Z",
+  "formats": [
+    "gcanvas-repo/1"
+  ],
+  "entry": "gcanvas-viewer.js",
+  "css": "gcanvas-viewer.css"
+}

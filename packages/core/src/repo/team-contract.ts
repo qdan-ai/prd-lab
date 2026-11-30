@@ -391,6 +391,8 @@ export const TeamLineHead = t.obj({
   updatedBy: UserRef,
 });
 
+export const DocIdentity = t.obj({ moves: t.list(t.obj({ from: RepoPath, to: RepoPath })), deleted: t.list(RepoPath), added: t.list(RepoPath) });
+
 export const LineHistoryEntry = t.obj({
   line: TeamLine,
   rev: Rev,
@@ -398,6 +400,7 @@ export const LineHistoryEntry = t.obj({
   snapshotId: RowId,
   /** reason = merge 时是合入的请求 */
   mrId: t.nullable(RowId),
+  docIdentity: t.opt(DocIdentity),
   /** reason = seal 时是封出的版本 */
   versionKey: t.nullable(VersionKey),
   by: UserRef,
@@ -426,6 +429,7 @@ export const Progress = t.obj({
   /** 补丁线没有团队主线，为 null */
   baseRev: t.nullable(Rev),
   changed: ProgressChanged,
+  clientFormat: t.opt(PosInt),
   pushedAt: IsoTime,
 });
 
@@ -451,6 +455,7 @@ export const MrItem = t.obj({
 export const MergeRenames = t.obj({
   files: t.dict(ElementId, t.obj({ from: RepoPath, to: RepoPath })),
   states: t.dict(ElementId, t.obj({ from: PosInt, to: PosInt })),
+  docIdentity: t.opt(DocIdentity),
 });
 
 export const MrStatus = t.oneOf(["open", "merged", "returned", "withdrawn"]);
@@ -481,11 +486,15 @@ export const MergedMrRenumber = t.obj({
   id: RowId,
   seq: PosInt,
   mergedRev: Rev,
+  docIdentity: t.opt(DocIdentity),
+  baseRev: t.opt(Rev),
   renumberMap: t.nullable(MergeRenames),
 });
 
 export const MrDetail = t.obj({
   ...mrSummaryFields,
+  docIdentity: t.opt(DocIdentity),
+  contentFormat: t.opt(PosInt),
   note: t.str({ max: TEAM_LIMITS.mrNoteMax }),
   items: t.list(MrItem, { max: TEAM_LIMITS.mrMaxItems }),
   /** 请求的完整样子（接口 5 读） */
@@ -502,6 +511,7 @@ export const MyMergedMr = t.obj({
   baseRev: Rev,
   mergedRev: Rev,
   snapshotId: RowId,
+  docIdentity: t.opt(DocIdentity),
   renumberMap: t.nullable(MergeRenames),
   /** 交这份请求的那台电脑 */
   deviceId: DeviceId,
@@ -515,6 +525,7 @@ export const TeamState = t.obj({
   teamReadyAt: IsoTime,
   /** 这个团队写入过的最高团队格式版本；本机 `TEAM_FORMAT` 低于它时停下拉取、提交、合入、封版 */
   minClientFormat: PosInt,
+  serverFormat: t.opt(PosInt),
   stateRev: StateRev,
   lines: t.list(TeamLineHead, { min: 1 }),
   /** 请求里 `progress.line` 那条线、`progress.baseRev` 之后的每个 rev（升序）；基准为 null 时为空 */
@@ -636,6 +647,7 @@ const Ok = t.obj({ ok: t.lit(true) });
 const IntText = (re: RegExp) => t.str({ re });
 
 export const TeamProjectsResponse = t.obj({
+  serverFormat: t.opt(PosInt),
   projects: t.list(
     t.obj({
       id: RowId,
@@ -674,7 +686,7 @@ export const RefreshRequest = t.obj({
   /** 本机已应用的团队状态号；第一次（首次下载前）为 null */
   appliedStateRev: t.nullable(StateRev),
   ids: IdLedger,
-  progress: t.obj({ deviceId: DeviceId, line: LineId, baseRev: t.nullable(Rev), changed: ProgressChanged }),
+  progress: t.obj({ deviceId: DeviceId, line: LineId, baseRev: t.nullable(Rev), changed: ProgressChanged, clientFormat: t.opt(PosInt) }),
 });
 export const StateQuery = t.obj({
   line: t.opt(LineId),
@@ -716,6 +728,8 @@ export const LedgerResponse = t.obj({
 });
 
 export const MrSubmitRequest = t.obj({
+  docIdentity: t.opt(DocIdentity),
+  contentFormat: t.opt(PosInt),
   opId: OpId,
   line: TeamLine,
   baseRev: Rev,
@@ -1034,7 +1048,7 @@ export const TEAM_ENDPOINTS = {
     path: `${TEAM}/mrs/:id`,
     body: null,
     response: MrDetailResponse,
-    errors: READ(),
+    errors: READ("client_too_old"),
   }),
   "mrs.withdraw": ep({
     no: 11,

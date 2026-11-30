@@ -4,7 +4,7 @@ import { notFound, redirect } from "next/navigation";
 import { db, projects, versions } from "@prd-lab/core";
 import { asRepoProject, findProjectForRepo, getRepoPushState, getTeamAccess } from "@prd-lab/core/repo";
 import { auth, signOut } from "@/auth";
-import { canEditProject, canChangeProjectVisibility } from "@/lib/api/owner-check";
+import { canEditProject, canChangeProjectVisibility, canManageSharesWith } from "@/lib/api/owner-check";
 import { ProjectsHeader } from "@/components/layout/projects-header";
 import { ProjectEmptyState } from "@/components/project-empty-state";
 import { CommandSwitcher } from "@/components/command-switcher";
@@ -113,6 +113,8 @@ async function RepoProjectPage({
   const session = await auth();
   const teamAccess = session?.user?.id ? await getTeamAccess(project.id, session.user.id) : null;
   const showMembers = !!teamAccess?.enabled && !!teamAccess.role;
+  // 分享（访客链接、访问密码）：创建者，或团队项目的负责人、管理员；删除项目仍只看 canManage
+  const canManageShare = !!session?.user?.id && canManageSharesWith({ ownerId: project.ownerId }, { userId: session.user.id }, teamAccess);
 
   return (
     <div className="min-h-screen flex flex-col bg-white">
@@ -128,6 +130,7 @@ async function RepoProjectPage({
         systemVersionId={repo.versionId}
         summary={push.project.summary}
         canManage={canManage}
+        canManageShare={canManageShare}
         canChangeVisibility={canChangeVisibility}
         showMembers={showMembers}
         pushedAt={push.pushedAt}

@@ -48,6 +48,18 @@ export {
   type TeamAccess,
 } from "./repo/team-guard";
 export { hashPassword, verifyPassword } from "./password";
+export {
+  sealSharePassword,
+  openSharePassword,
+  isRepoProjectShareVersion,
+  cipherForNewShare,
+  setSharePassword,
+  removeSharePassword,
+  revokeShareLink,
+  getShareWithPassword,
+  type SetSharePasswordResult,
+  type ShareWithPassword,
+} from "./share-password";
 export { generateShareId } from "./share-id";
 export {
   generateApiToken,

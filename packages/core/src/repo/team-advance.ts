@@ -3,7 +3,7 @@ import { db } from "../db/client";
 import { mergeRequests, teamLineHistory, teamLines, type MergeRequest } from "../db/schema";
 import type { AdvanceRequest, TeamLineHead } from "./team-contract";
 import { TeamError, validationError } from "./team-errors";
-import { noteClientFormat } from "./team-format";
+import { assertContentFormat, contentFormatForFiles, noteClientFormat } from "./team-format";
 import { runTeamOp } from "./team-idempotency";
 import { verifyTeamFileTables } from "./team-init";
 import { findMr, teamFileList } from "./team-mr";
@@ -38,6 +38,7 @@ export async function advanceLine(
       if (head.rev !== input.expectedRev) {
         throw new TeamError("head_moved", "head_moved", { line, rev: head.rev, headSnapshotId: head.headSnapshotId });
       }
+      assertContentFormat(mr.contentFormat, clientFormat);
       if (mr.status !== "open") throw new TeamError("mr_not_open", "mr_not_open", { status: mr.status });
 
       const snapshotId = await insertTeamSnapshot(tx, {
@@ -76,7 +77,10 @@ export async function advanceLine(
         .update(mergeRequests)
         .set({ status: "merged", mergedRev: rev, decidedAt: now, decidedBy: userId, renumberMap: input.renumberMap })
         .where(eq(mergeRequests.id, mr.id));
-      await noteClientFormat(projectId, clientFormat, tx);
+      const identity = input.renumberMap?.docIdentity;
+      const format = Math.max(mr.contentFormat, contentFormatForFiles(input.files), identity && (identity.moves.length || identity.deleted.length || identity.added.length) ? 2 : 1);
+      assertContentFormat(format, clientFormat);
+      await noteClientFormat(projectId, format, tx);
       await recordTeamEvent(tx, projectId, userId, "mr_merged", { mrId: mr.id, seq: mr.seq, rev });
 
       const refs = await loadUserRefs(projectId, ownerId, [mr.authorId, userId], tx);

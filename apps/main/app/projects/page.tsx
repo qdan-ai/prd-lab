@@ -28,7 +28,7 @@ export default async function ProjectsListPage({
 
   async function logout() {
     "use server";
-    await signOut({ redirectTo: "/" });
+    await signOut({ redirectTo: "/login" });
   }
 
   const userId = session.user.id;

@@ -135,7 +135,7 @@ export default async function VersionPage({
         userName={session.user.name ?? "未命名"}
         logoutAction={async () => {
           "use server";
-          await signOut({ redirectTo: "/" });
+          await signOut({ redirectTo: "/login" });
         }}
       />
       <main className="flex-1 flex flex-col relative overflow-hidden">

@@ -20,7 +20,10 @@ interface Props {
   onCreated?: (versionId: string) => void;
 }
 
-export const DESCRIPTION_PLACEHOLDER = "一行一条，可用「新增：/调整：/修复：」开头\n新增：验证码登录，包含校验与失败重试提示";
+export const TEXTAREA_CLASS =
+  "w-full px-3 py-2 text-sm rounded-[var(--radius-md)] bg-white text-ink-900 border border-ink-200 placeholder:text-ink-400 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ink-900 resize-y";
+
+export const DESCRIPTION_PLACEHOLDER = "一行一条；「新增：」「优化：」这样的前缀会显示成标签\n新增：验证码登录，包含校验与失败重试提示";
 
 /** 「新建版本」：名称、编号、目标、描述。修订变体显示「修订自 V1.3」，编号默认建议 V1.3.1。 */
 export function CreateVersionDialog({ projectId, target, onClose, onCreated }: Props) {
@@ -125,7 +128,7 @@ export function CreateVersionDialog({ projectId, target, onClose, onCreated }: P
               onChange={(e) => setDescription(e.target.value)}
               placeholder={DESCRIPTION_PLACEHOLDER}
               rows={4}
-              className="w-full px-3 py-2 text-sm rounded-[var(--radius-md)] bg-white text-ink-900 border border-ink-200 placeholder:text-ink-400 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ink-900 resize-y"
+              className={TEXTAREA_CLASS}
               data-testid="collab-create-description"
             />
           </Field>

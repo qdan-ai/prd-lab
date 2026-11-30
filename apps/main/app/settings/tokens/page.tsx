@@ -24,7 +24,7 @@ export default async function TokensSettingsPage() {
 
   async function logout() {
     "use server";
-    await signOut({ redirectTo: "/" });
+    await signOut({ redirectTo: "/login" });
   }
 
   const userName = session.user.name ?? "未命名";

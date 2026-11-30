@@ -137,6 +137,8 @@ export type Viewer = {
   isCreator: boolean;
   /** 当前有效成员（lead / admin / member） */
   isMember: boolean;
+  /** 项目管理员（admin）：可编辑所有人的版本信息 */
+  isAdmin?: boolean;
 };
 
 export type CardActions = {
@@ -148,6 +150,8 @@ export type CardActions = {
   /** 仅项目创建者，且版本待审核（定稿处理中不再显示） */
   review: boolean;
   addRevision: boolean;
+  /** 改名称、目标、描述：仅草稿；作者，或项目创建者、管理员（与 PATCH /versions/:vid 一致；待审核先撤回，定稿后随封版固定） */
+  edit: boolean;
 };
 
 export const NO_ACTIONS: CardActions = {
@@ -157,6 +161,7 @@ export const NO_ACTIONS: CardActions = {
   resume: false,
   review: false,
   addRevision: false,
+  edit: false,
 };
 
 /**
@@ -165,6 +170,7 @@ export const NO_ACTIONS: CardActions = {
  * - 放弃 / 恢复：作者或项目创建者（admin、member 只能动自己的）；
  * - 审核：仅项目创建者；
  * - 新增修订：任何成员，只在该系列当前定稿卡上；
+ * - 编辑（名称、目标、描述）：仅草稿；作者，或项目创建者、管理员（可编辑所有人的）；
  * 仓库未就绪时一律不给写操作。team 项目的非成员只能看。
  */
 export function cardActions(
@@ -182,6 +188,7 @@ export function cardActions(
     resume: authorOrCreator && card.state === "abandoned",
     review: viewer.isCreator && card.state === "pending",
     addRevision: card.state === "final" && opts.isSeriesCurrentFinal,
+    edit: card.state === "draft" && (authorOrCreator || viewer.isAdmin === true),
   };
 }
 
@@ -241,6 +248,22 @@ export function parseDescriptionText(text: string): DescriptionItem[] {
     }
   }
   return items;
+}
+
+/**
+ * 显示用：拆出条目的标签。存储只认「新增 / 调整 / 修复」三种 kind（接口与封版约定）；
+ * 其他「短前缀＋冒号」开头的条目（如「优化：起飞」）也显示成标签，原文不变。
+ * 前缀 1～6 个字、不含空白与标点、不能全是数字；冒号两边紧挨数字的是时间或比例（「周五10:00」「比例1:2」），
+ * 不当标签；冒号后要有内容且不是「//」（避开网址）。
+ */
+const TAG_PREFIX = /^([^\s：:，,。.、；;/（）()「」【】\[\]]{1,6})\s*[：:]\s*(\S[\s\S]*)$/;
+export function descriptionTag(item: DescriptionItem): { tag: string | null; text: string } {
+  if (item.kind) return { tag: item.kind, text: item.text };
+  const m = TAG_PREFIX.exec(item.text);
+  if (!m || /^\d+$/.test(m[1]!) || m[2]!.startsWith("//") || (/\d$/.test(m[1]!) && /^\d/.test(m[2]!))) {
+    return { tag: null, text: item.text };
+  }
+  return { tag: m[1]!, text: m[2]! };
 }
 
 /** 描述条目 → 文本框内容（parseDescriptionText 的逆） */

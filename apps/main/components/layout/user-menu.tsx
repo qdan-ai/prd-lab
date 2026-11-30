@@ -3,7 +3,7 @@
 import useSWR from "swr";
 import { accountsApi } from "@/lib/api-client";
 import { useRouter } from "next/navigation";
-import { LogOut, User } from "lucide-react";
+import { KeyRound, LogOut, User, Users } from "lucide-react";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -62,12 +62,12 @@ export function UserMenu({ userName: fallbackName, onLogout }: UserMenuProps) {
           data-testid="user-menu-settings"
           onSelect={() => router.push("/settings/tokens")}
         >
-          <User size={12} strokeWidth={2.25} />
+          <KeyRound size={12} strokeWidth={2.25} />
           <span>接入 AI 工具</span>
         </DropdownMenuItem>
         <DropdownMenuSeparator />
         {me?.role === "admin" && !error && <DropdownMenuItem onSelect={() => router.push("/admin/users")} className="gap-2">
-          <User size={12} strokeWidth={2.25} />
+          <Users size={12} strokeWidth={2.25} />
           <span>用户管理</span>
         </DropdownMenuItem>}
         <DropdownMenuItem onSelect={onLogout} destructive className="gap-2">

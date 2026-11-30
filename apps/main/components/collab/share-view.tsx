@@ -7,7 +7,7 @@ import { ArrowLeft, ExternalLink, File, Folder } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { apiFetch, collabShareApi, type ApiError } from "@/lib/api-client";
-import { RevisionIndent, StateBadge, VersionCard } from "./version-card";
+import { DescriptionList, RevisionIndent, StateBadge, VersionCard, VersionTitle } from "./version-card";
 import type { CollabVisitorVersionCard, TreeApiResponse, TreeEntry, VisitorVersionListResponse } from "./types";
 import {
   collabErrorText,
@@ -185,9 +185,8 @@ export function VisitorVersionDetail({
     <div className="space-y-4" data-testid="collab-share-version">
       <section className="border border-ink-200 rounded-[var(--radius-lg)] bg-white p-5">
         <div className="flex items-start justify-between gap-3">
-          <h1 className="text-[17px] font-semibold text-ink-900 break-words">
-            {card.name}
-            <span className="ml-2 font-mono text-[13px] font-normal text-ink-500">{card.number}</span>
+          <h1 className="text-[17px] font-semibold text-ink-900 min-w-0">
+            <VersionTitle number={card.number} name={card.name} />
           </h1>
           <StateBadge state={card.state} />
         </div>
@@ -203,14 +202,9 @@ export function VisitorVersionDetail({
           </p>
         ) : null}
         {(card.description ?? []).length > 0 ? (
-          <ul className="mt-3 list-disc pl-5 space-y-1 text-[13px] text-ink-800">
-            {(card.description ?? []).map((d, i) => (
-              <li key={i}>
-                {d.kind ? <span className="text-ink-500">{d.kind}：</span> : null}
-                {d.text}
-              </li>
-            ))}
-          </ul>
+          <div className="mt-2.5">
+            <DescriptionList items={card.description ?? []} />
+          </div>
         ) : null}
         <div className="mt-4">
           <Button variant="primary" size="md" onClick={() => void open("")} disabled={!view.enabled} data-testid="collab-share-open-demo">

@@ -201,13 +201,47 @@ export function renderListing(prefix: string, dir: string, entries: TreeEntry[])
   const items = sorted.map((e) => {
     const href = `${encodeURIComponent(e.name)}${e.type === "tree" ? "/" : ""}`;
     const label = `${e.name}${e.type === "tree" ? "/" : ""}`;
-    const size = e.type === "blob" && e.size !== null ? ` <span style="color:#888">${e.size} B</span>` : "";
-    return `<li><a href="${escapeHtml(href)}">${escapeHtml(label)}</a>${size}</li>`;
+    const size = e.type === "blob" && e.size !== null ? `<span class="size">${formatSize(e.size)}</span>` : "";
+    return `<li class="${e.type === "tree" ? "dir" : "file"}"><a href="${escapeHtml(href)}">${escapeHtml(label)}</a>${size}</li>`;
   });
-  if (dir) items.unshift(`<li><a href="../">../</a></li>`);
+  // 空目录也显示「（空目录）」（子目录时排在「../」之后；回归 L-1）
+  if (sorted.length === 0) items.push(`<li class="empty">（空目录）</li>`);
+  if (dir) items.unshift(`<li class="up"><a href="../">../</a></li>`);
   const title = dir ? `/${dir}/` : "/";
-  return `<!DOCTYPE html><html lang="zh"><head><meta charset="utf-8"><base href="${escapeHtml(base)}"><title>${escapeHtml(title)} · 文件列表</title></head><body style="font-family:system-ui,sans-serif;padding:24px;color:#333"><h1 style="font-size:18px">${escapeHtml(title)}</h1><p style="color:#666">这个目录没有 index.html，下面是其中的文件。</p><ul style="line-height:1.8">${items.join("") || "<li>（空目录）</li>"}</ul></body></html>`;
+  return `<!DOCTYPE html><html lang="zh"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><base href="${escapeHtml(base)}"><title>${escapeHtml(title)} · 文件列表</title><style>${LISTING_CSS}</style></head><body><main><p class="eyebrow">PRD-Lab · 文件列表</p><h1>${escapeHtml(title)}</h1><p class="hint">这个目录没有 index.html，下面是其中的文件。</p><ul>${items.join("")}</ul></main></body></html>`;
 }
+
+function formatSize(n: number): string {
+  if (n < 1024) return `${n} B`;
+  if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
+  return `${(n / 1024 / 1024).toFixed(1)} MB`;
+}
+
+// 与主站同一套字体与灰阶（apps/main/app/globals.css 的 ink 令牌）；图标是内联 SVG（沙箱页不能引用外部资源）
+const ICON = (d: string) =>
+  `url("data:image/svg+xml,${encodeURIComponent(`<svg xmlns='http://www.w3.org/2000/svg' width='14' height='14' viewBox='0 0 24 24' fill='none' stroke='#808080' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'>${d}</svg>`)}")`;
+const LISTING_CSS = [
+  `:root{--ink-50:oklch(.985 0 0);--ink-100:oklch(.96 0 0);--ink-150:oklch(.94 0 0);--ink-200:oklch(.91 0 0);--ink-400:oklch(.69 0 0);--ink-500:oklch(.55 0 0);--ink-900:oklch(.13 0 0)}`,
+  `*{box-sizing:border-box}`,
+  `body{margin:0;background:var(--ink-50);color:var(--ink-900);font:14px/1.5 ui-sans-serif,-apple-system,BlinkMacSystemFont,"SF Pro SC","PingFang SC","Microsoft YaHei","Segoe UI",sans-serif;-webkit-font-smoothing:antialiased}`,
+  `main{max-width:720px;margin:0 auto;padding:40px 20px}`,
+  `.eyebrow{margin:0 0 6px;font-size:12px;color:var(--ink-500)}`,
+  `h1{margin:0;font:600 18px/1.4 ui-monospace,"JetBrains Mono","SF Mono",Menlo,Consolas,monospace;word-break:break-all}`,
+  `.hint{margin:6px 0 20px;font-size:13px;color:var(--ink-500)}`,
+  `ul{list-style:none;margin:0;padding:0;background:#fff;border:1px solid var(--ink-200);border-radius:10px;overflow:hidden}`,
+  `li{display:flex;align-items:center;border-bottom:1px solid var(--ink-150)}`,
+  `li:last-child{border-bottom:0}`,
+  `li:hover{background:var(--ink-50)}`,
+  `a{flex:1;min-width:0;display:flex;align-items:center;gap:10px;padding:10px 16px;color:var(--ink-900);text-decoration:none;font:13px/1.5 ui-monospace,"JetBrains Mono","SF Mono",Menlo,Consolas,monospace;word-break:break-all}`,
+  `a:focus-visible{outline:2px solid var(--ink-900);outline-offset:-2px}`,
+  `a::before{content:"";flex:none;width:14px;height:14px;background:no-repeat center/14px}`,
+  `.dir a::before{background-image:${ICON("<path d='M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z'/>")}}`,
+  `.file a::before{background-image:${ICON("<path d='M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z'/><path d='M14 2v4a2 2 0 0 0 2 2h4'/>")}}`,
+  `.up a::before{background-image:${ICON("<path d='m15 18-6-6 6-6'/>")}}`,
+  `.up a{color:var(--ink-500)}`,
+  `.size{flex:none;padding-right:16px;font-size:12px;color:var(--ink-500);font-variant-numeric:tabular-nums}`,
+  `.empty{padding:24px 16px;justify-content:center;font-size:13px;color:var(--ink-500)}`,
+].join("");
 
 function listingResponse(prefix: string, dir: string, entries: TreeEntry[], method: string): Response {
   return new Response(method === "HEAD" ? null : renderListing(prefix, dir, entries), {

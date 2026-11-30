@@ -34,7 +34,7 @@ export default async function ProjectMembersPage({ params }: { params: Params })
           userName={session.user.name ?? "未命名"}
           logoutAction={async () => {
             "use server";
-            await signOut({ redirectTo: "/" });
+            await signOut({ redirectTo: "/login" });
           }}
         />
         <CollabMembersView project={{ id: pid, name: collab.name }} myRole={membership.role} accounts={accounts} />
@@ -58,7 +58,7 @@ export default async function ProjectMembersPage({ params }: { params: Params })
         userName={session.user.name ?? "未命名"}
         logoutAction={async () => {
           "use server";
-          await signOut({ redirectTo: "/" });
+          await signOut({ redirectTo: "/login" });
         }}
       />
       {gate ? (

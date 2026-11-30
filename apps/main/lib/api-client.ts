@@ -280,6 +280,19 @@ export const collabApi = {
     mutateCollabProject(pid);
     return result;
   },
+  /** 改名称、目标、描述（仅作者的草稿；编号不可改） */
+  patchVersion: async (
+    pid: string,
+    vid: string,
+    body: { name?: string; goal?: string; description?: Array<{ kind?: "新增" | "调整" | "修复"; text: string }>; expectedRev: number },
+  ) => {
+    try {
+      return await collabFetch<unknown>(`${COLLAB_API}/versions/${vid}`, { method: "PATCH", body: JSON.stringify(body) });
+    } finally {
+      mutateCollabProject(pid);
+      void swrMutate(collabKeys.version(vid));
+    }
+  },
   /** 动作：submit / withdraw / approve / return / abandon / resume；body 见 api-contract */
   action: async <T>(pid: string, vid: string, action: "submit" | "withdraw" | "approve" | "return" | "abandon" | "resume", body: unknown) => {
     try {

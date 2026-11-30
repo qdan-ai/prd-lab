@@ -28,6 +28,8 @@ const handlers = {
   onAbandon: noop,
   onResume: noop,
   onAddRevision: noop,
+  onEdit: noop,
+  onCopyAgent: noop,
 };
 const viewers: Record<string, Viewer> = {
   creator: { userId: OWNER, isCreator: true, isMember: true },
@@ -72,6 +74,30 @@ describe("站内卡片流", () => {
     expect(html).toMatch(/<button[^>]*disabled=""[^>]*>等待首次上传<\/button>/);
   });
 
+  it("编辑在「⋯」里；描述为空且可编辑时卡上给「补充描述」：member 只对自己的草稿，创建者、管理员对所有草稿", () => {
+    const mine = flow([group(card({ author: { id: MEMBER, name: "小林" } }))], viewers.member!);
+    expect(mine).toContain("collab-card-menu");
+    expect(mine).not.toContain("collab-card-edit"); // 菜单项只在展开时渲染
+    expect(mine).toContain("collab-card-fill-description");
+    const others = flow([group(card({ author: { id: ADMIN, name: "老李" } }))], viewers.member!);
+    expect(others).not.toContain("collab-card-fill-description");
+    expect(others).toContain("描述待补充");
+    const pendingMine = flow([group(card({ state: "pending", author: { id: MEMBER, name: "小林" } }))], viewers.member!);
+    expect(pendingMine).not.toContain("collab-card-fill-description");
+    expect(flow([group(card({ author: { id: MEMBER, name: "小林" } }))], viewers.creator!)).toContain("collab-card-fill-description");
+    expect(flow([group(card({ author: { id: MEMBER, name: "小林" } }))], { ...viewers.admin!, isAdmin: true })).toContain("collab-card-fill-description");
+  });
+
+  it("描述标签：三种 kind 与「优化：」这类自定义前缀都显示成标签，没有前缀的用圆点", () => {
+    const html = flow(
+      [group(card({ description: [{ kind: "新增", text: "签到" }, { text: "优化：起飞" }, { text: "普通一条" }] }))],
+      viewers.member!,
+    );
+    expect(html.match(/data-testid="collab-description-tag"/g)).toHaveLength(2);
+    expect(html).toMatch(/collab-description-tag">优化<\/span><span class="min-w-0">起飞<\/span>/);
+    expect(html).toContain(">普通一条<");
+  });
+
   it("草稿卡显示最近一次退回原因与落后提示", () => {
     const html = flow([group(card({ lastReason: "缺登录页", behindTarget: true }))], viewers.member!);
     expect(html).toContain("上次未通过：缺登录页");
@@ -109,11 +135,11 @@ describe("项目顶部", () => {
       }),
     );
 
-  it("成员：正式内容、新建版本、复制拉取命令与给 Agent、成员入口；无分享", () => {
+  it("成员：正式内容、新建版本、「复制」菜单（拉取命令与给 Agent 的说明）、成员入口；无分享", () => {
     const html = render(info(), false);
     expect(html).toContain("正式内容：");
     expect(html).toContain("V1.3");
-    for (const id of ["collab-new-version", "collab-copy-pull", "collab-copy-agent", "collab-members-link"]) expect(html).toContain(id);
+    for (const id of ["collab-new-version", "collab-copy-menu", "collab-members-link"]) expect(html).toContain(id);
     expect(html).not.toContain("collab-share-button");
     expect(html).toContain("协同项目");
   });
@@ -121,7 +147,7 @@ describe("项目顶部", () => {
   it("team 非成员：只能看，没有新建、拉取与成员入口；还没有正式内容时如实显示", () => {
     const html = render(info({ myRole: null, gitUrl: null, official: null }), false);
     expect(html).toContain("还没有正式内容");
-    for (const id of ["collab-new-version", "collab-copy-pull", "collab-members-link", "collab-copy-agent"]) expect(html).not.toContain(id);
+    for (const id of ["collab-new-version", "collab-copy-menu", "collab-members-link"]) expect(html).not.toContain(id);
   });
 
   it("P-7 窄屏：操作区可整体换行，不固定宽度", () => {

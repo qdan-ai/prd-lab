@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useState } from "react";
 import useSWR from "swr";
-import { CheckCircle2, AlertTriangle } from "lucide-react";
+import { CheckCircle2, AlertTriangle, ChevronRight } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
@@ -10,6 +10,7 @@ import { formatRelative } from "@/components/workbench/format";
 import { apiFetch, collabApi, collabKeys } from "@/lib/api-client";
 import { cn } from "@/lib/utils";
 import { DESCRIPTION_PLACEHOLDER } from "./create-version-dialog";
+import { DescriptionList } from "./version-card";
 import type {
   ActionResponse,
   CollabVersionCard,
@@ -269,14 +270,7 @@ export function ReviewDialog({
             <section>
               <h4 className="text-[12px] text-ink-700 font-medium mb-1.5">版本描述</h4>
               {description.length > 0 ? (
-                <ul className="list-disc pl-5 space-y-1 text-[13px] text-ink-800" data-testid="collab-review-description">
-                  {description.map((d, i) => (
-                    <li key={i}>
-                      {d.kind ? <span className="text-ink-500">{d.kind}：</span> : null}
-                      {d.text}
-                    </li>
-                  ))}
-                </ul>
+                <DescriptionList items={description} testId="collab-review-description" />
               ) : (
                 <p className="text-[13px] text-ink-400">描述待补充</p>
               )}
@@ -377,20 +371,35 @@ export function ReviewDialog({
 }
 
 const DIFF_LABEL: Record<DiffEntry["status"], string> = { added: "新增", modified: "修改", deleted: "删除", renamed: "改名" };
+const DIFF_TONE: Record<DiffEntry["status"], string> = {
+  added: "text-success bg-success-bg",
+  modified: "text-ink-600 bg-ink-100",
+  deleted: "text-[color:var(--color-danger)] bg-danger-bg",
+  renamed: "text-ink-600 bg-ink-100",
+};
 
 export function DiffList({ files }: { files: DiffEntry[] }) {
   if (files.length === 0) return <p className="text-[13px] text-ink-500">没有文件变化</p>;
   return (
     <ul className="border border-ink-200 rounded-[var(--radius-md)] divide-y divide-ink-150 max-h-[240px] overflow-y-auto" data-testid="collab-diff-list">
       {files.map((f) => (
-        <li key={`${f.status}:${f.path}`} className="flex items-center gap-2 px-3 py-1.5 text-[12px]">
-          <span className="w-9 shrink-0 text-ink-500">{DIFF_LABEL[f.status]}</span>
+        <li key={`${f.status}:${f.path}`} className="flex items-center gap-2.5 px-3 py-2 text-[12px]">
+          <span className={cn("shrink-0 text-[11px] leading-[18px] px-1.5 rounded-[var(--radius-sm)]", DIFF_TONE[f.status])}>
+            {DIFF_LABEL[f.status]}
+          </span>
           <span className="flex-1 min-w-0 font-mono text-ink-900 break-all">
             {f.oldPath ? `${f.oldPath} → ` : ""}
             {f.path}
           </span>
-          <span className="shrink-0 tabular-nums text-ink-500">
-            {f.additions === null ? "二进制" : `+${f.additions} −${f.deletions ?? 0}`}
+          <span className="shrink-0 tabular-nums font-mono text-[11px] text-ink-500">
+            {f.additions === null ? (
+              "二进制"
+            ) : (
+              <>
+                <span className={f.additions > 0 ? "text-success" : undefined}>+{f.additions}</span>{" "}
+                <span className={(f.deletions ?? 0) > 0 ? "text-[color:var(--color-danger)]" : undefined}>−{f.deletions ?? 0}</span>
+              </>
+            )}
           </span>
         </li>
       ))}
@@ -442,7 +451,7 @@ export function CommitsDrawer({ card, onClose }: { card: Pick<CollabVersionCard,
         <div className="px-5 pt-5 pb-4 border-b border-ink-150 shrink-0">
           <DialogTitle className="text-[15px]">提交记录</DialogTitle>
           <DialogDescription className="text-[12px]">
-            {card?.name} <span className="font-mono">{card?.number}</span>
+            <span className="font-mono">{card?.number}</span> {card?.name}
           </DialogDescription>
         </div>
         <div className="flex-1 overflow-y-auto px-5 py-3">
@@ -456,23 +465,33 @@ export function CommitsDrawer({ card, onClose }: { card: Pick<CollabVersionCard,
             <ul className="divide-y divide-ink-150">
               {data.commits.map((c) => (
                 <li key={c.oid} className="py-3" data-testid="collab-commit-row">
-                  <div className="text-[12px] text-ink-500 tabular-nums">
-                    <span suppressHydrationWarning>{formatRelative(c.committedAt)}</span>
-                    <span className="text-ink-300 mx-1.5">·</span>
+                  <button
+                    type="button"
+                    className="w-full flex items-start gap-1.5 text-left text-[13px] font-medium text-ink-900 break-words disabled:cursor-default enabled:hover:text-ink-700"
+                    disabled={!c.body.trim()}
+                    onClick={() => setExpanded(expanded === c.oid ? null : c.oid)}
+                    aria-expanded={c.body.trim() ? expanded === c.oid : undefined}
+                  >
+                    <span className="min-w-0 flex-1">{c.subject}</span>
+                    {c.body.trim() ? (
+                      <ChevronRight
+                        size={13}
+                        strokeWidth={2.25}
+                        className={cn("mt-[3px] shrink-0 text-ink-400 transition-transform", expanded === c.oid && "rotate-90")}
+                      />
+                    ) : null}
+                  </button>
+                  <div className="mt-1 text-[12px] text-ink-500 tabular-nums">
                     {c.authorName}
+                    <span className="text-ink-300 mx-1.5">·</span>
+                    <span suppressHydrationWarning>{formatRelative(c.committedAt)}</span>
                     <span className="text-ink-300 mx-1.5">·</span>
                     <span className="font-mono">{c.oid.slice(0, 7)}</span>
                   </div>
-                  <button
-                    type="button"
-                    className="mt-0.5 text-left text-[13px] text-ink-900 break-words disabled:cursor-default"
-                    disabled={!c.body.trim()}
-                    onClick={() => setExpanded(expanded === c.oid ? null : c.oid)}
-                  >
-                    {c.subject}
-                  </button>
                   {expanded === c.oid && c.body.trim() ? (
-                    <pre className="mt-1 text-[12px] text-ink-600 whitespace-pre-wrap break-words font-sans">{c.body.trim()}</pre>
+                    <pre className="mt-2 px-3 py-2 rounded-[var(--radius-md)] bg-ink-50 text-[12px] text-ink-600 whitespace-pre-wrap break-words font-sans">
+                      {c.body.trim()}
+                    </pre>
                   ) : null}
                 </li>
               ))}

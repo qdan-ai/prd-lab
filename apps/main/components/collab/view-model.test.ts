@@ -4,6 +4,7 @@ import {
   agentPromptVersionId,
   canManageShares,
   cardActions,
+  descriptionTag,
   cardNotes,
   collabErrorText,
   flattenCards,
@@ -82,6 +83,21 @@ describe("卡片流排序与主从分组", () => {
   });
 });
 
+describe("描述标签（显示用）", () => {
+  it("kind 原样；「短前缀＋冒号」拆成标签，原文不变", () => {
+    expect(descriptionTag({ kind: "修复", text: "补差额" })).toEqual({ tag: "修复", text: "补差额" });
+    expect(descriptionTag({ text: "优化：起飞" })).toEqual({ tag: "优化", text: "起飞" });
+    expect(descriptionTag({ text: "注意: 先同步再申请" })).toEqual({ tag: "注意", text: "先同步再申请" });
+    expect(descriptionTag({ text: "埋点 ： 补齐" })).toEqual({ tag: "埋点", text: "补齐" });
+    expect(descriptionTag({ text: "V2：沿用旧规则" })).toEqual({ tag: "V2", text: "沿用旧规则" });
+  });
+  it("不当成标签：没有冒号、前缀过长或含空白标点、全是数字、网址、冒号后为空", () => {
+    for (const text of ["普通一条", "这是一个很长的前缀：内容", "A B：内容", "页面，弹窗：内容", "12:30 开会", "周五10:00评审", "比例1:2展示", "https://example.com", "优化：", "：开头"]) {
+      expect(descriptionTag({ text })).toEqual({ tag: null, text });
+    }
+  });
+});
+
 describe("按钮可见性（P6）", () => {
   it("审核只给项目创建者，且只在待审核（定稿处理中不再显示）", () => {
     const pending = card({ state: "pending" });
@@ -120,6 +136,21 @@ describe("按钮可见性（P6）", () => {
     const f = card({ state: "final", author: { id: OWNER, name: "o" } });
     expect(cardActions(f, member, { isSeriesCurrentFinal: true, repoReady: true }).addRevision).toBe(true);
     expect(cardActions(f, member, { isSeriesCurrentFinal: false, repoReady: true }).addRevision).toBe(false);
+  });
+
+  it("编辑名称、目标与描述：只在草稿；作者改自己的，创建者与管理员改所有人的（与 PATCH 规则一致）", () => {
+    const mine = card({ author: { id: MEMBER, name: "m" } });
+    expect(cardActions(mine, member, ready).edit).toBe(true);
+    expect(cardActions(mine, creator, ready).edit).toBe(true);
+    expect(cardActions(mine, { ...admin, isAdmin: true }, ready).edit).toBe(true);
+    expect(cardActions(card({ author: { id: OWNER, name: "o" } }), member, ready).edit).toBe(false);
+    expect(cardActions(card({ author: { id: OWNER, name: "o" } }), { userId: "u-other", isCreator: false, isMember: false }, ready).edit).toBe(false);
+    for (const state of ["pending", "finalizing", "final", "abandoned"] as const) {
+      for (const v of [member, creator, { ...admin, isAdmin: true }]) {
+        expect(cardActions(card({ state, author: { id: MEMBER, name: "m" } }), v, ready).edit).toBe(false);
+      }
+    }
+    expect(cardActions(mine, member, { isSeriesCurrentFinal: false, repoReady: false }).edit).toBe(false);
   });
 
   it("非成员（team 可见）与仓库未就绪：一律没有操作", () => {

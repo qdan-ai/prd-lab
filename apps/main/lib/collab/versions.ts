@@ -236,6 +236,14 @@ function requireAuthor(session: Session, v: VersionRow): void {
   if (v.authorId !== session.userId) throw new CollabError("forbidden_role", "只有版本作者可以执行此操作");
 }
 
+/** 改版本信息：作者本人；项目创建者与管理员可改所有人的版本。 */
+function requireEditor(session: Session, access: ProjectAccess, v: VersionRow): void {
+  if (v.authorId === session.userId || access.project.ownerId === session.userId) return;
+  const m = access.membership;
+  if (m.status === "member" && (m.role === "lead" || m.role === "admin")) return;
+  throw new CollabError("forbidden_role", "只能编辑自己的版本；项目创建者和管理员可以编辑所有版本");
+}
+
 function requireReviewer(session: Session, access: ProjectAccess): void {
   if (access.project.ownerId !== session.userId) throw new CollabError("forbidden_role", "只有项目创建者可以审核");
 }
@@ -282,7 +290,10 @@ async function loadForWrite(session: Session, vid: string) {
   return { access, version };
 }
 
-/** PATCH /versions/:vid：改名称、目标、描述（仅草稿，作者；编号不可改）。 */
+/**
+ * PATCH /versions/:vid：改名称、目标、描述（仅草稿；编号不可改）。
+ * 谁能改：作者改自己的；项目创建者（lead）与管理员（admin）可改任何人的（用户 2026-11-30 拍板）。
+ */
 export async function patchVersion(session: Session, vid: string, request: Request): Promise<Response> {
   const { access, version } = await loadForWrite(session, vid);
   const body = await readJsonBody(request);
@@ -305,7 +316,7 @@ export async function patchVersion(session: Session, vid: string, request: Reque
     if (!description) throw new CollabError("validation_error", "description must be [{ kind?: 新增|调整|修复, text }]");
     set.description = description;
   }
-  requireAuthor(session, version);
+  requireEditor(session, access, version);
   requireState("edit", version);
   requireRevMatch(version, expectedRev);
   await conditionalUpdate(version, "edit", set);

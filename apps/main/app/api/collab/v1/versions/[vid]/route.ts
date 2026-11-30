@@ -9,7 +9,7 @@ export async function GET(_request: Request, { params }: Ctx) {
   return collabApi((session) => versionDetail(session, vid));
 }
 
-/** PATCH /api/collab/v1/versions/:vid { name?, goal?, description?, expectedRev }：仅草稿、作者。 */
+/** PATCH /api/collab/v1/versions/:vid { name?, goal?, description?, expectedRev }：仅草稿；作者，或项目创建者、管理员。 */
 export async function PATCH(request: Request, { params }: Ctx) {
   const { vid } = await params;
   return collabApi((session) => patchVersion(session, vid, request));

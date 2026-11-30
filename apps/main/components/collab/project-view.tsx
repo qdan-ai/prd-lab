@@ -3,9 +3,10 @@
 import { useEffect, useMemo, useState } from "react";
 import useSWR from "swr";
 import Link from "next/link";
-import { Bot, Copy, MoreHorizontal, Plus, RotateCw, Share2, Trash2, Users } from "lucide-react";
+import { Bot, ChevronDown, Copy, MoreHorizontal, Plus, RotateCw, Share2, Terminal, Trash2, Users } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
+import { Skeleton } from "@/components/ui/skeleton";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -19,8 +20,10 @@ import { VisibilityChip } from "@/components/workbench/tab-panel";
 import { formatRelative } from "@/components/workbench/format";
 import { apiFetch, collabApi, collabKeys, mutateCollabProject } from "@/lib/api-client";
 import { copyText } from "@/lib/copy-text";
+import { cn } from "@/lib/utils";
 import { CollabChip } from "./collab-chip";
 import { CreateVersionDialog, type CreateVersionTarget } from "./create-version-dialog";
+import { EditVersionDialog } from "./edit-version-dialog";
 import { CommitsDrawer, ConfirmDialog, ReviewDialog, SubmitDialog } from "./version-dialogs";
 import { RevisionIndent, VersionCard } from "./version-card";
 import type { ActionResponse, CollabProject, CollabVersionCard, ProjectResponse, VersionDetailResponse, VersionListResponse } from "./types";
@@ -42,6 +45,17 @@ import {
 } from "./view-model";
 
 const silentGet = <T,>(url: string) => apiFetch<T>(url, undefined, { silent: true });
+
+/** 复制某个版本「给 Agent 的说明」：版本信息、读取接口，成员另含 Git 拉取与推送命令（服务端按身份生成）。 */
+async function copyAgentPrompt(versionId: string): Promise<void> {
+  try {
+    const { prompt } = await collabApi.agentPrompt(versionId);
+    if (await copyText(prompt)) toast.success("已复制，粘贴给 Agent 即可");
+    else toast.error("复制失败，请稍后再试");
+  } catch (e) {
+    toast.error(collabErrorText(e));
+  }
+}
 
 interface Props {
   project: { id: string; name: string; visibility: "private" | "team" };
@@ -69,6 +83,7 @@ export function CollabProjectView({ project, currentUserId, systemVersionId, can
   const [reviewCard, setReviewCard] = useState<CollabVersionCard | null>(null);
   const [commitsCard, setCommitsCard] = useState<CollabVersionCard | null>(null);
   const [abandonCard, setAbandonCard] = useState<CollabVersionCard | null>(null);
+  const [editCard, setEditCard] = useState<CollabVersionCard | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [shareOpen, setShareOpen] = useState(false);
   const [visibilityOpen, setVisibilityOpen] = useState(false);
@@ -78,6 +93,7 @@ export function CollabProjectView({ project, currentUserId, systemVersionId, can
     userId: currentUserId,
     isCreator: info ? info.ownerId === currentUserId : false,
     isMember: info?.myRole != null,
+    isAdmin: info?.myRole === "admin",
   };
   const repoReady = info?.repoStatus === "ready";
   const rows = useMemo(() => flattenCards(groups, { showAbandoned }), [groups, showAbandoned]);
@@ -123,13 +139,15 @@ export function CollabProjectView({ project, currentUserId, systemVersionId, can
       />
 
       <section className="space-y-3" data-testid="collab-version-list">
-        <div className="flex items-baseline justify-between gap-3">
+        <div className="flex items-center justify-between gap-3">
+          {/* 计数与下方可见卡片一致（含修订；勾选后含已放弃） */}
           <h2 className="text-[14px] font-semibold text-ink-900">
-            版本 <span className="text-ink-500 font-normal tabular-nums">{rows.filter((r) => r.depth === 0).length}</span>
+            版本 <span className="text-ink-500 font-normal tabular-nums">{listData ? rows.length : ""}</span>
           </h2>
-          <label className="flex items-center gap-1.5 text-[12px] text-ink-500 cursor-pointer select-none">
+          <label className="flex items-center gap-1.5 text-[12px] text-ink-500 hover:text-ink-700 cursor-pointer select-none">
             <input
               type="checkbox"
+              className="accent-ink-900"
               checked={showAbandoned}
               onChange={(e) => setShowAbandoned(e.target.checked)}
               data-testid="collab-show-abandoned"
@@ -140,7 +158,7 @@ export function CollabProjectView({ project, currentUserId, systemVersionId, can
         {projectError || listError ? (
           <EmptyBox>版本没有加载出来，请刷新重试</EmptyBox>
         ) : !listData ? (
-          <EmptyBox>加载中...</EmptyBox>
+          <CardSkeletons />
         ) : rows.length === 0 ? (
           <EmptyBox>
             还没有版本
@@ -159,6 +177,8 @@ export function CollabProjectView({ project, currentUserId, systemVersionId, can
             onReview={setReviewCard}
             onWithdraw={(c) => void runAction(c, "withdraw", `已撤回 ${c.number}，可以继续修改`)}
             onAbandon={setAbandonCard}
+            onEdit={setEditCard}
+            onCopyAgent={(c) => void copyAgentPrompt(c.id)}
             onResume={(c) => void runAction(c, "resume", `${c.number} 已恢复为草稿`)}
             onAddRevision={(c) =>
               setCreateTarget({
@@ -176,6 +196,7 @@ export function CollabProjectView({ project, currentUserId, systemVersionId, can
       ))}
 
       <CreateVersionDialog projectId={project.id} target={createTarget} onClose={() => setCreateTarget(null)} />
+      <EditVersionDialog projectId={project.id} card={editCard} currentUserId={currentUserId} onClose={() => setEditCard(null)} />
       <SubmitDialog
         projectId={project.id}
         card={submitCard}
@@ -218,6 +239,24 @@ export function CollabProjectView({ project, currentUserId, systemVersionId, can
         />
       ) : null}
     </main>
+  );
+}
+
+function CardSkeletons() {
+  return (
+    <div className="space-y-3" aria-busy="true" aria-label="加载中">
+      {[0, 1, 2].map((i) => (
+        <div key={i} className="border border-ink-200 rounded-[var(--radius-lg)] bg-white px-5 py-4 space-y-3">
+          <div className="flex items-center justify-between">
+            <Skeleton className="h-4 w-48" />
+            <Skeleton className="h-4 w-10" />
+          </div>
+          <Skeleton className="h-3 w-28" />
+          <Skeleton className="h-3 w-3/5" />
+          <Skeleton className="h-3 w-2/5" />
+        </div>
+      ))}
+    </div>
   );
 }
 
@@ -272,22 +311,13 @@ export function CollabProjectHeader({
   const ready = info?.repoStatus === "ready";
   const pull = pullCommand(info?.gitUrl ?? null);
   const agentVid = agentPromptVersionId(info?.official?.versionId ?? null, groups);
+  const agentNumber = info?.official?.number ?? (agentVid ? groups.find((g) => g.id === agentVid)?.number : null) ?? null;
   const [retrying, setRetrying] = useState(false);
 
   const onCopyPull = async () => {
     if (!pull) return;
     if (await copyText(pull)) toast.success("已复制拉取命令");
     else toast.error("复制失败，请手动选择");
-  };
-  const onCopyAgent = async () => {
-    if (!agentVid) return;
-    try {
-      const { prompt } = await collabApi.agentPrompt(agentVid);
-      if (await copyText(prompt)) toast.success("已复制给 Agent 的上下文");
-      else toast.error("复制失败，请稍后再试");
-    } catch (e) {
-      toast.error(collabErrorText(e));
-    }
   };
   const onRetry = async () => {
     setRetrying(true);
@@ -331,29 +361,55 @@ export function CollabProjectHeader({
               <span>新建版本</span>
             </Button>
           ) : null}
-          {pull ? (
-            <Button variant="secondary" size="md" onClick={onCopyPull} title={pull} data-testid="collab-copy-pull">
-              <Copy size={13} strokeWidth={2.25} />
-              <span>复制拉取命令</span>
-            </Button>
-          ) : null}
-          {agentVid ? (
-            <Button variant="secondary" size="md" onClick={onCopyAgent} data-testid="collab-copy-agent">
-              <Bot size={13} strokeWidth={2.25} />
-              <span>复制给 Agent</span>
-            </Button>
+          {pull || agentVid ? (
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <Button variant="secondary" size="md" data-testid="collab-copy-menu">
+                  <Copy size={13} strokeWidth={2.25} />
+                  <span>复制</span>
+                  <ChevronDown size={12} strokeWidth={2.25} className="text-ink-500 -mr-0.5" />
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end" collisionPadding={16} className="w-[288px]">
+                {agentVid ? (
+                  <CopyMenuItem
+                    icon={<Bot size={14} strokeWidth={2.25} />}
+                    title="给 Agent 的说明"
+                    hint={
+                      <>
+                        <span className="block">{`${info?.official ? `正式内容 ${agentNumber}` : (agentNumber ?? "最新版本")} 的说明、读取方式${pull ? "与 Git 命令" : ""}`}</span>
+                        <span className="block">粘贴给 Claude Code 等 Agent 即可开工</span>
+                      </>
+                    }
+                    onSelect={() => void copyAgentPrompt(agentVid)}
+                    testId="collab-copy-agent"
+                  />
+                ) : null}
+                {pull ? (
+                  <CopyMenuItem
+                    icon={<Terminal size={14} strokeWidth={2.25} />}
+                    title="Git 拉取命令"
+                    hint={pull}
+                    mono
+                    onSelect={() => void onCopyPull()}
+                    testId="collab-copy-pull"
+                  />
+                ) : null}
+              </DropdownMenuContent>
+            </DropdownMenu>
           ) : null}
           {canShare ? (
-            <Button variant="secondary" size="md" onClick={onShare} data-testid="collab-share-button">
+            <Button variant="secondary" size="md" onClick={onShare} aria-label="分享" title="分享" data-testid="collab-share-button">
               <Share2 size={13} strokeWidth={2.25} />
-              <span>分享</span>
+              {/* 窄屏只留图标，操作区一行放下（回归 Q3） */}
+              <span className="hidden sm:inline">分享</span>
             </Button>
           ) : null}
           {isMember ? (
             <Button variant="secondary" size="md" asChild>
-              <Link href={`/projects/${project.id}/members`} data-testid="collab-members-link">
+              <Link href={`/projects/${project.id}/members`} aria-label="成员" title="成员" data-testid="collab-members-link">
                 <Users size={13} strokeWidth={2.25} />
-                <span>成员</span>
+                <span className="hidden sm:inline">成员</span>
               </Link>
             </Button>
           ) : null}
@@ -404,6 +460,34 @@ export function CollabProjectHeader({
   );
 }
 
+function CopyMenuItem({
+  icon,
+  title,
+  hint,
+  mono,
+  onSelect,
+  testId,
+}: {
+  icon: React.ReactNode;
+  title: string;
+  hint: React.ReactNode;
+  mono?: boolean;
+  onSelect: () => void;
+  testId: string;
+}) {
+  return (
+    <DropdownMenuItem className="items-start gap-2.5 py-2" onSelect={onSelect} data-testid={testId}>
+      <span className="mt-0.5 shrink-0 text-ink-500">{icon}</span>
+      <span className="min-w-0">
+        <span className="block text-[13px] text-ink-900">{title}</span>
+        <span className={cn("block mt-0.5 text-[11px] leading-[16px] text-ink-500", mono ? "font-mono truncate" : "break-words")}>
+          {hint}
+        </span>
+      </span>
+    </DropdownMenuItem>
+  );
+}
+
 // ---------------- 卡片流 ----------------
 
 type FlowHandlers = {
@@ -415,6 +499,8 @@ type FlowHandlers = {
   onAbandon: (c: CollabVersionCard) => void;
   onResume: (c: CollabVersionCard) => void;
   onAddRevision: (c: CollabVersionCard) => void;
+  onEdit?: (c: CollabVersionCard) => void;
+  onCopyAgent?: (c: CollabVersionCard) => void;
 };
 
 /** 站内卡片流：版本号倒序（服务端顺序），修订挂在原卡下方。按钮按 viewer 与状态显示（见 view-model cardActions）。 */
@@ -453,6 +539,8 @@ export function VersionCardFlow({
             onAbandon={() => h.onAbandon(card)}
             onResume={() => h.onResume(card)}
             onAddRevision={() => h.onAddRevision(card)}
+            onEdit={h.onEdit ? () => h.onEdit!(card) : undefined}
+            onCopyAgent={h.onCopyAgent ? () => h.onCopyAgent!(card) : undefined}
           />
         );
         return depth === 1 ? <RevisionIndent key={card.id}>{node}</RevisionIndent> : <div key={card.id}>{node}</div>;

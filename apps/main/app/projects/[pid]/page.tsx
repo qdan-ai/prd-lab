@@ -81,7 +81,7 @@ export default async function ProjectLandingPage({ params }: { params: Params })
         userName={session.user.name ?? "未命名"}
         logoutAction={async () => {
           "use server";
-          await signOut({ redirectTo: "/" });
+          await signOut({ redirectTo: "/login" });
         }}
       />
       <main className="flex-1 flex flex-col">
@@ -122,7 +122,7 @@ async function RepoProjectPage({
         userName={userName}
         logoutAction={async () => {
           "use server";
-          await signOut({ redirectTo: "/" });
+          await signOut({ redirectTo: "/login" });
         }}
       />
       <RepoProjectView
@@ -180,7 +180,7 @@ async function CollabProjectPage({
         userName={userName}
         logoutAction={async () => {
           "use server";
-          await signOut({ redirectTo: "/" });
+          await signOut({ redirectTo: "/login" });
         }}
       />
       <CollabProjectView

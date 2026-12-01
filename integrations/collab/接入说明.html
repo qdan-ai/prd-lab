@@ -1,0 +1,261 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PRD-Lab 协同项目 · 工具接入说明</title>
+<style>
+:root{--ink-900:#171717;--ink-700:#3f3f46;--ink-500:#71717a;--ink-300:#d4d4d8;--ink-200:#e4e4e7;--ink-100:#f4f4f5;--ink-50:#fafafa;--bg:#fff;--link:#2563eb;--code-bg:#f6f6f7;--warn-bg:#fffbeb;--warn:#92400e}
+@media (prefers-color-scheme:dark){:root{--ink-900:#f4f4f5;--ink-700:#d4d4d8;--ink-500:#a1a1aa;--ink-300:#52525b;--ink-200:#3f3f46;--ink-100:#27272a;--ink-50:#1f1f22;--bg:#18181b;--link:#60a5fa;--code-bg:#202024;--warn-bg:#2a2416;--warn:#fcd34d}}
+*{box-sizing:border-box}
+html{scroll-padding-top:24px}
+body{margin:0;background:var(--bg);color:var(--ink-700);font:15px/1.75 -apple-system,BlinkMacSystemFont,"PingFang SC","Hiragino Sans GB","Microsoft YaHei","Segoe UI",sans-serif;-webkit-font-smoothing:antialiased}
+.layout{display:flex;max-width:1240px;margin:0 auto}
+nav{position:sticky;top:0;align-self:flex-start;width:260px;flex:none;height:100vh;overflow:auto;padding:32px 16px 32px 24px;border-right:1px solid var(--ink-200);font-size:13px;line-height:1.5}
+nav .brand{font-weight:600;color:var(--ink-900);margin:0 0 16px;font-size:14px}
+nav a{display:block;color:var(--ink-500);text-decoration:none;padding:4px 8px;border-radius:6px}
+nav a.l3{padding-left:20px;font-size:12.5px}
+nav a:hover{color:var(--ink-900);background:var(--ink-100)}
+nav a.on{color:var(--ink-900);background:var(--ink-100);font-weight:500}
+main{flex:1;min-width:0;padding:40px 48px 96px;max-width:980px}
+h1{font-size:28px;line-height:1.3;color:var(--ink-900);margin:0 0 16px;letter-spacing:-.01em}
+h2{font-size:21px;color:var(--ink-900);margin:48px 0 12px;padding-top:8px;border-top:1px solid var(--ink-200)}
+h3{font-size:16.5px;color:var(--ink-900);margin:32px 0 8px}
+p{margin:10px 0}
+a{color:var(--link)}
+strong{color:var(--ink-900)}
+blockquote{margin:0 0 24px;padding:12px 16px;background:var(--ink-50);border:1px solid var(--ink-200);border-radius:10px;color:var(--ink-500);font-size:14px}
+ul,ol{padding-left:22px;margin:10px 0}
+li{margin:4px 0}
+hr{border:0;border-top:1px solid var(--ink-200);margin:48px 0 16px}
+code{font:12.5px/1.6 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;background:var(--ink-100);border-radius:4px;padding:1px 5px;color:var(--ink-900);word-break:break-word}
+.code{margin:12px 0;border:1px solid var(--ink-200);border-radius:10px;background:var(--code-bg);overflow:hidden}
+.code-bar{display:flex;justify-content:space-between;align-items:center;padding:4px 8px 4px 14px;font-size:12px;color:var(--ink-500);border-bottom:1px solid var(--ink-200)}
+.copy{font:inherit;color:var(--ink-500);background:none;border:1px solid transparent;border-radius:6px;padding:2px 8px;cursor:pointer}
+.copy:hover{color:var(--ink-900);border-color:var(--ink-300)}
+.copy:focus-visible{outline:2px solid var(--link);outline-offset:1px}
+pre{margin:0;padding:12px 14px;overflow:auto}
+pre code{background:none;padding:0;font-size:12.5px;white-space:pre;word-break:normal}
+.table{overflow-x:auto;margin:12px 0;border:1px solid var(--ink-200);border-radius:10px}
+table{border-collapse:collapse;width:100%;font-size:13px;line-height:1.6}
+th,td{text-align:left;vertical-align:top;padding:8px 12px;border-bottom:1px solid var(--ink-200)}
+th{background:var(--ink-50);color:var(--ink-900);font-weight:600;white-space:nowrap}
+tr:last-child td{border-bottom:0}
+td:first-child{white-space:nowrap}
+.meta{font-size:12.5px;color:var(--ink-500);margin-top:56px}
+@media (max-width:960px){nav{display:none}main{padding:28px 20px 72px}}
+@media print{nav,.copy{display:none}main{max-width:none;padding:0}h2{break-after:avoid}.code,.table{break-inside:avoid}}
+</style>
+</head>
+<body>
+<div class="layout">
+<nav aria-label="目录">
+<p class="brand">PRD-Lab 协同项目 · 工具接入说明</p>
+<a class="l2" href="#s1">0. 一分钟看懂</a>
+<a class="l2" href="#s2">1. 准备</a>
+<a class="l2" href="#s3">2. 授权：拿到个人令牌</a>
+<a class="l2" href="#s4">3. HTTP 调用约定</a>
+<a class="l3" href="#s5">主要对象</a>
+<a class="l2" href="#s6">4. 用 Git 传内容</a>
+<a class="l3" href="#s7">4.1 让 git 带上令牌</a>
+<a class="l3" href="#s8">4.2 分支规则</a>
+<a class="l3" href="#s9">4.3 常用命令</a>
+<a class="l3" href="#s10">4.4 限制</a>
+<a class="l2" href="#s11">5. 项目索引 AGENTS.md</a>
+<a class="l2" href="#s12">6. 典型流程</a>
+<a class="l3" href="#s13">6.1 新建项目，上传第一版</a>
+<a class="l3" href="#s14">6.2 继续修改草稿</a>
+<a class="l3" href="#s15">6.3 申请定稿与审核</a>
+<a class="l3" href="#s16">6.4 查看版本内容</a>
+<a class="l3" href="#s17">6.5 拉回正式内容</a>
+<a class="l3" href="#s18">6.6 基于定稿开修订</a>
+<a class="l3" href="#s19">6.7 被别人先定稿了：同步后再申请</a>
+<a class="l3" href="#s20">6.8 放弃与恢复</a>
+<a class="l3" href="#s21">6.9 成员管理</a>
+<a class="l3" href="#s22">6.10 分享链接</a>
+<a class="l2" href="#s23">7. 接口清单</a>
+<a class="l2" href="#s24">8. 错误码与处理</a>
+<a class="l2" href="#s25">9. 角色与权限</a>
+<a class="l2" href="#s26">10. 兼容承诺与已知限制</a>
+<a class="l2" href="#s27">11. 示例脚本</a>
+<a class="l2" href="#s28">附：版本模型对应建议</a>
+</nav>
+<main>
+<h1>PRD-Lab 协同项目 · 工具接入说明</h1>
+<blockquote>读者：要把 PRD-Lab 协同项目接进自己工具的开发者（如 G-canvas、PM Studio 等画板与原型工具）。<br>适用：PRD-Lab v0.5 协同项目，接口契约版本 <code>contractVersion = 1</code>。<br>配套：同目录 <a href="quickstart.mjs"><code>quickstart.mjs</code></a> 是可直接运行的完整示例（只用 Node 内置能力和系统 git），本文每个流程都能在里面找到对应代码。</blockquote>
+<h2 id="s1">0. 一分钟看懂</h2>
+<ul><li><strong>两条通道，一枚令牌</strong>：HTTP 接口管业务（项目、版本、审核、成员、分享），Git 管内容（文件和历史）。两边都用同一枚个人令牌 <code>prd_…</code>。</li><li><strong>一个协同项目 = 一个 Git 仓库</strong>。每个版本有自己的分支（版本信息里的 <code>branch</code>，形如 <code>refs/heads/versions/&lt;版本ID&gt;</code>），由平台在建版本时创建；版本作者往这条分支推内容。</li><li><strong>定稿由平台做</strong>：创建者通过后，平台把版本内容推进正式线（<code>main</code>，修订可能走维护线），并打附注标签 <code>release/&lt;编号&gt;</code>。工具不推 <code>main</code>、不推标签，定稿后拉回来即可。</li><li><strong>工具只需要做四件事</strong>：拿令牌 → 调 HTTP 建项目、建版本 → 用 git 推内容到版本分支 → 调 HTTP 申请定稿，然后拉回正式内容。</li></ul>
+<div class="table"><table><thead><tr><th>步骤</th><th>通道</th><th>调用</th><th>得到</th></tr></thead><tbody><tr><td>0 能力探测</td><td>HTTP（不需登录）</td><td><code>GET /api/collab/v1</code></td><td>授权地址、Git 地址前缀、各项上限</td></tr><tr><td>1 授权</td><td>浏览器</td><td><code>/cli/auth?app=&lt;工具名&gt;&amp;cb=…&amp;state=…</code></td><td>令牌 <code>prd_…</code></td></tr><tr><td>2 建项目</td><td>HTTP</td><td><code>POST /api/collab/v1/projects</code></td><td>项目与 <code>gitUrl</code></td></tr><tr><td>3 建版本</td><td>HTTP</td><td><code>POST /api/collab/v1/projects/:pid/versions</code></td><td>版本与 <code>branch</code></td></tr><tr><td>4 推内容</td><td>git push</td><td>推到自己草稿版本的 <code>branch</code></td><td>版本内容更新</td></tr><tr><td>5 申请定稿</td><td>HTTP</td><td>先 <code>GET …/versions/:vid/index-check</code> 预检，再 <code>POST …/versions/:vid/submit</code></td><td>创建者自己的版本直接定稿；其他人的进入待审核，等创建者通过</td></tr><tr><td>6 拉正式内容</td><td>git fetch</td><td><code>git fetch origin main --tags</code></td><td>正式内容与标签 <code>release/&lt;编号&gt;</code></td></tr></tbody></table></div>
+<h2 id="s2">1. 准备</h2>
+<div class="table"><table><thead><tr><th>项</th><th>说明</th></tr></thead><tbody><tr><td>主站地址</td><td>下文记为 <code>&lt;主站&gt;</code>，如 <code>http://prd-lab.example.com</code></td></tr><tr><td>能力探测</td><td><code>GET &lt;主站&gt;/api/collab/v1</code>，<strong>不需要登录</strong>。返回 200 表示支持协同项目；404 表示服务端没开启（这时其他协同接口和 Git 地址也都是 404）</td></tr><tr><td>Git</td><td>工具要能执行 git 的 clone / fetch / commit / push（Smart HTTP）。调用系统 git、随安装包带的 git 都可以；纯 JS 实现（如 isomorphic-git）理论上可用，未验证</td></tr><tr><td>账号</td><td>用户要有 PRD-Lab 账号并设置过个人密码（共享密码账号不能签令牌，也不能建协同项目）</td></tr></tbody></table></div>
+<p>能力探测的响应：</p>
+<div class="code"><div class="code-bar"><span>json</span><button type="button" class="copy">复制</button></div><pre><code>{
+  &quot;contractVersion&quot;: 1,
+  &quot;apiPrefix&quot;: &quot;/api/collab/v1&quot;,
+  &quot;gitUrlPrefix&quot;: &quot;&lt;主站&gt;/git&quot;,
+  &quot;authorizeUrl&quot;: &quot;&lt;主站&gt;/cli/auth&quot;,
+  &quot;limits&quot;: {
+    &quot;projectName&quot;: 128, &quot;versionNumber&quot;: 128, &quot;versionName&quot;: 255, &quot;goal&quot;: 5000,
+    &quot;descriptionItems&quot;: 200, &quot;descriptionText&quot;: 2000, &quot;returnReason&quot;: 2000,
+    &quot;maxPushBytes&quot;: 104857600, &quot;pushTimeoutSeconds&quot;: 600
+  }
+}</code></pre></div>
+<p><code>limits</code> 里的长度按字符数计；工具可以用它在本地先拦住超长输入，<code>maxPushBytes</code> 是单次 git push 的上限。</p>
+<h2 id="s3">2. 授权：拿到个人令牌</h2>
+<p>PRD-Lab 用「浏览器授权 + 本机回调」发令牌，工具不接触用户密码。</p>
+<ol><li>工具在本机 <code>127.0.0.1</code> 上起一个临时 HTTP 服务（随机端口），生成一个随机 <code>state</code>。</li><li><p>用系统浏览器打开（<code>authorizeUrl</code> 来自能力探测）：</p><div class="code"><div class="code-bar"><span>text</span><button type="button" class="copy">复制</button></div><pre><code>&lt;authorizeUrl&gt;?cb=http://127.0.0.1:&lt;端口&gt;/callback&amp;state=&lt;state&gt;&amp;app=&lt;工具名&gt;&amp;client=&lt;机器名&gt;</code></pre></div></li><li>用户在浏览器里登录（已登录则跳过），看到「授权「&lt;工具名&gt;」访问 PRD-Lab」，点「授权并返回「&lt;工具名&gt;」」。浏览器跳到 <code>http://127.0.0.1:&lt;端口&gt;/callback?token=prd_…&amp;state=&lt;state&gt;</code>。</li><li>工具核对 <code>state</code> 一致后保存令牌，关掉临时服务，用 <code>GET &lt;主站&gt;/api/v1/me</code> 验证一次，拿到 <code>id</code>、<code>name</code>。</li></ol>
+<div class="table"><table><thead><tr><th>参数</th><th>要求</th></tr></thead><tbody><tr><td><code>cb</code></td><td>必填。主机只能是 <code>127.0.0.1</code> 或 <code>localhost</code>，路径自定</td></tr><tr><td><code>state</code></td><td>必填。随机值，回调时原样带回；不一致的回调直接丢弃</td></tr><tr><td><code>app</code></td><td>建议必填。工具名（最多 40 字），授权页按它显示；不传时页面按 <code>prd</code> 命令行显示</td></tr><tr><td><code>client</code></td><td>选填。机器名，令牌在用户「设置 → 令牌」里显示为 <code>&lt;工具名&gt; on &lt;机器名&gt;</code>，方便用户认出和撤销</td></tr></tbody></table></div>
+<p>令牌使用要点：</p>
+<ul><li>令牌只在授权回调里出现一次，PRD-Lab 只存哈希。请存进系统钥匙串，或权限 0600 的文件；不要写进日志、Git 远端地址或命令行参数。</li><li>任何请求收到 <strong>401</strong>，说明令牌已失效（被撤销、账号被停用），删掉本地令牌，重新走授权。</li><li>用户在网页「设置 → 令牌」里可以撤销；工具的「退出登录」只需删本地令牌。</li></ul>
+<h2 id="s4">3. HTTP 调用约定</h2>
+<ul><li>接口前缀 <code>&lt;主站&gt;/api/collab/v1</code>；请求头 <code>Authorization: Bearer prd_…</code>；有请求体时 <code>Content-Type: application/json</code>。</li><li>成功响应都带 <code>contractVersion</code>（当前为 1）。</li><li>失败响应统一为 <code>{ &quot;error_code&quot;: &quot;…&quot;, &quot;message&quot;: &quot;…&quot;, &quot;details&quot;: { … } }</code>，<code>message</code> 是可直接展示给用户的中文（个别校验错误为英文短语）。按 <code>error_code</code> 分支处理，见第 8 节。</li><li>防出错的三个字段（都由工具生成或回传，强烈建议照做）：</li></ul>
+<div class="table"><table><thead><tr><th>字段</th><th>用在哪</th><th>作用</th></tr></thead><tbody><tr><td><code>requestId</code></td><td>建项目</td><td>网络超时后用同一个值重发，不会建出第二个项目。格式：1–64 位 <code>A-Z a-z 0-9 _ . : -</code>，建议 UUID</td></tr><tr><td><code>opId</code></td><td>申请定稿、通过</td><td>同上，重发同一个 <code>opId</code> 得到第一次的结果，不会重复定稿</td></tr><tr><td><code>expectedRev</code></td><td>改版本信息、申请、通过、退回（必填）；撤回、放弃、恢复（选填）</td><td>填你最后一次读到的版本 <code>rev</code>。别人在你之后改过版本时返回 409 <code>state_changed</code>，重新读取后再决定</td></tr></tbody></table></div>
+<h3 id="s5">主要对象</h3>
+<p><strong>项目</strong> <code>project</code></p>
+<div class="table"><table><thead><tr><th>字段</th><th>说明</th></tr></thead><tbody><tr><td><code>id</code></td><td>项目 ID（UUID）</td></tr><tr><td><code>name</code> / <code>visibility</code></td><td>名称；<code>private</code>（仅成员）或 <code>team</code>（站内所有人可读）</td></tr><tr><td><code>myRole</code></td><td>我在本项目的角色：<code>lead</code>（创建者）/ <code>admin</code> / <code>member</code>；不是成员为 <code>null</code></td></tr><tr><td><code>repoStatus</code></td><td><code>initializing</code> / <code>ready</code> / <code>failed</code>。只有 <code>ready</code> 才能建版本、推送</td></tr><tr><td><code>gitUrl</code></td><td>Git 远端地址，只有成员能拿到</td></tr><tr><td><code>official</code></td><td>最近一次定稿：<code>{ versionId, number, name, finalizedAt, commitOid }</code>，还没有定稿为 <code>null</code></td></tr><tr><td><code>systemVersionId</code></td><td>内部用，工具用不到（分享请用 6.10 的项目级接口）</td></tr></tbody></table></div>
+<p><strong>版本卡片</strong> <code>version</code></p>
+<div class="table"><table><thead><tr><th>字段</th><th>说明</th></tr></thead><tbody><tr><td><code>id</code></td><td>版本 ID</td></tr><tr><td><code>branch</code></td><td>版本分支完整引用名 <code>refs/heads/versions/&lt;id&gt;</code>，推送就推到这里</td></tr><tr><td><code>number</code> / <code>name</code> / <code>goal</code></td><td>编号（如 <code>V1.2</code>，创建后不能改）、名称、目标</td></tr><tr><td><code>description</code></td><td>描述，列表：<code>[{ kind?: &quot;新增&quot; | &quot;调整&quot; | &quot;修复&quot;, text }]</code>；网页还会把 <code>text</code> 开头的「XX：」显示成标签</td></tr><tr><td><code>kind</code> / <code>seriesId</code> / <code>sourceFinalId</code></td><td><code>primary</code> 主版本 / <code>revision</code> 修订；修订属于哪个系列、从哪个定稿起步</td></tr><tr><td><code>state</code></td><td><code>draft</code> 草稿 / <code>pending</code> 待审核 / <code>finalizing</code> 定稿处理中 / <code>final</code> 定稿 / <code>abandoned</code> 已放弃</td></tr><tr><td><code>author</code></td><td><code>{ id, name }</code></td></tr><tr><td><code>headOid</code></td><td>草稿 = 分支最新提交；待审核 = 申请时冻结的提交；定稿 = 定稿提交</td></tr><tr><td><code>hasContent</code></td><td>是否已经推过内容</td></tr><tr><td><code>behindTarget</code></td><td>是否落后于目标线（需要先同步才能定稿），见 6.7</td></tr><tr><td><code>lastReason</code></td><td>最近一次被退回或定稿失败的原因</td></tr><tr><td><code>tagName</code> / <code>finalizedAt</code></td><td>定稿后的标签名（如 <code>release/V1.2</code>）与时间</td></tr><tr><td><code>rev</code></td><td>版本修订号，每次状态或信息变化 +1，用于 <code>expectedRev</code></td></tr></tbody></table></div>
+<p>字段只会增加不会删除或改名，工具请忽略不认识的字段。</p>
+<h2 id="s6">4. 用 Git 传内容</h2>
+<h3 id="s7">4.1 让 git 带上令牌</h3>
+<p>推荐每次调用 git 时通过环境变量注入请求头（git 2.31+），令牌不落盘、不出现在命令行和远端地址里：</p>
+<div class="code"><div class="code-bar"><span>bash</span><button type="button" class="copy">复制</button></div><pre><code>GIT_CONFIG_COUNT=1 \
+GIT_CONFIG_KEY_0=&quot;http.&lt;gitUrlPrefix&gt;/.extraHeader&quot; \
+GIT_CONFIG_VALUE_0=&quot;Authorization: Bearer $PRDLAB_TOKEN&quot; \
+GIT_TERMINAL_PROMPT=0 \
+git clone &lt;gitUrl&gt; work</code></pre></div>
+<p><code>http.&lt;gitUrlPrefix&gt;/.extraHeader</code> 只对 PRD-Lab 的 Git 地址生效，不会把令牌发给别的远端。也可以用 Basic 认证（用户名任意，密码填令牌），通过 git 凭证助手提供；<code>prd</code> 命令行用的就是凭证助手。</p>
+<h3 id="s8">4.2 分支规则</h3>
+<div class="table"><table><thead><tr><th>引用</th><th>谁能写</th></tr></thead><tbody><tr><td>版本分支 <code>refs/heads/versions/&lt;版本ID&gt;</code></td><td>平台建版本时创建；之后<strong>只有该版本作者、且版本是草稿时</strong>能推（允许强推）。不能删除，推送不能新建</td></tr><tr><td><code>refs/heads/main</code></td><td>只有平台（定稿时）写</td></tr><tr><td><code>refs/heads/maint/&lt;系列ID&gt;</code></td><td>只有平台（修订定稿时）写</td></tr><tr><td><code>refs/tags/release/&lt;编号&gt;</code></td><td>只有平台（定稿时）写，附注标签，不改不删</td></tr><tr><td>其他任何分支或标签</td><td>一律拒绝</td></tr></tbody></table></div>
+<p>一次推送里只要有一条引用不合规，整次推送都被拒绝，拒绝原因是中文，并给出正确的命令。所以<strong>不要用 <code>git push --all</code>、<code>--tags</code> 或 <code>--mirror</code></strong>，只推一条：</p>
+<div class="code"><div class="code-bar"><span>bash</span><button type="button" class="copy">复制</button></div><pre><code>git push origin HEAD:&lt;branch&gt;      # branch 取自版本信息，如 refs/heads/versions/&lt;版本ID&gt;</code></pre></div>
+<h3 id="s9">4.3 常用命令</h3>
+<div class="code"><div class="code-bar"><span>bash</span><button type="button" class="copy">复制</button></div><pre><code># 首次：clone（会拿到 main 和所有版本分支）
+git clone &lt;gitUrl&gt; work &amp;&amp; cd work
+
+# 切到某个版本分支上工作（branch 去掉 refs/heads/ 前缀）
+git checkout -B work origin/versions/&lt;版本ID&gt;
+
+# 改文件、提交、推送
+git add -A &amp;&amp; git commit -m &quot;补充登录流程&quot;
+git push origin HEAD:refs/heads/versions/&lt;版本ID&gt;
+
+# 拉回正式内容和定稿标签
+git fetch origin main --tags</code></pre></div>
+<h3 id="s10">4.4 限制</h3>
+<ul><li>单次推送上限与超时见能力探测的 <code>limits.maxPushBytes</code>、<code>limits.pushTimeoutSeconds</code>（默认 100 MB、10 分钟）。</li><li>版本在待审核、定稿处理中、定稿、已放弃时，推送被拒；待审核的版本先撤回再推。</li><li>同一项目的 Git 写操作会排队，排不上时返回「项目繁忙」，稍后重试即可。</li><li>推上来的内容会被成员（以及有分享链接的访客）看到。工具若有不该公开的资料（如讨论、内部笔记），请在推送前排除；过滤后的文件树是一个新提交，不能复用本地原提交。</li></ul>
+<h2 id="s11">5. 项目索引 AGENTS.md</h2>
+<p>定稿前，版本根目录必须有 <code>AGENTS.md</code>，里面有一节合格的「项目索引」，供 Agent 和访客按顺序读资料。</p>
+<ul><li><strong>什么时候检查</strong>：普通推送不检查；<strong>申请定稿时只提示</strong>（响应里的 <code>indexReport</code>）；<strong>通过定稿时不合格会失败</strong>（422 <code>index_invalid</code>），版本退回草稿。创建者自己的版本申请即定稿，所以申请时就会按「通过」检查。</li><li><strong>申请前先预检</strong>：推送后调 <code>GET /versions/:vid/index-check</code>，返回 <code>{ commitOid, indexReport }</code>，检查的就是这个版本当前的提交。<code>indexReport.ok</code> 为 <code>false</code> 时把 <code>problems[].message</code> 给用户看，补好再推。</li><li><strong>怎么写</strong>：<code>AGENTS.md</code> 里其他内容随意，工具只维护下面这一节（两行注释标记之间）。标记重复或顺序错乱时，不要自动修改，交给用户处理。</li></ul>
+<div class="code"><div class="code-bar"><span>markdown</span><button type="button" class="copy">复制</button></div><pre><code>&lt;!-- prdlab:project-index:v1:begin --&gt;
+## 项目索引
+
+```json prdlab-index
+{
+  &quot;format&quot;: &quot;prdlab-index/1&quot;,
+  &quot;projectId&quot;: &quot;&lt;项目ID&gt;&quot;,
+  &quot;introduction&quot;: &quot;会员积分商城：用户用积分兑换商品&quot;,
+  &quot;workGoal&quot;: &quot;V1.0 完成兑换主流程与订单页&quot;,
+  &quot;documents&quot;: [{ &quot;path&quot;: &quot;docs/需求说明.md&quot;, &quot;title&quot;: &quot;需求说明&quot; }],
+  &quot;demos&quot;: [{ &quot;path&quot;: &quot;demo/index.html&quot;, &quot;title&quot;: &quot;兑换流程 Demo&quot; }],
+  &quot;readingOrder&quot;: [&quot;docs/需求说明.md&quot;, &quot;demo/index.html&quot;],
+  &quot;constraints&quot;: []
+}
+```
+&lt;!-- prdlab:project-index:v1:end --&gt;</code></pre></div>
+<div class="table"><table><thead><tr><th>规则</th><th>说明</th></tr></thead><tbody><tr><td>必填非空</td><td><code>projectId</code>、<code>introduction</code>、<code>workGoal</code>、<code>documents</code>（至少一项）、<code>readingOrder</code>（至少一项）</td></tr><tr><td>可为空数组</td><td><code>demos</code>、<code>constraints</code>（<code>constraints</code> 必须是字符串数组）</td></tr><tr><td>可省略</td><td><code>versionId</code>。建议省略：几个版本并行时都改这一行，同步时会冲突。写了就必须是字符串</td></tr><tr><td>路径</td><td>相对仓库根目录，大小写精确，文件必须存在；不能以 <code>/</code> 开头，不能有 <code>..</code>、<code>\</code></td></tr><tr><td>阅读顺序</td><td><code>readingOrder</code> 只能引用 <code>documents</code> 或 <code>demos</code> 里出现过的路径</td></tr></tbody></table></div>
+<h2 id="s12">6. 典型流程</h2>
+<p>下面每个流程都对应 <code>quickstart.mjs</code> 里的一个步骤。</p>
+<h3 id="s13">6.1 新建项目，上传第一版</h3>
+<div class="code"><div class="code-bar"><span>http</span><button type="button" class="copy">复制</button></div><pre><code>POST /api/collab/v1/projects
+{ &quot;name&quot;: &quot;会员积分商城&quot;, &quot;visibility&quot;: &quot;private&quot;, &quot;requestId&quot;: &quot;&lt;UUID&gt;&quot; }
+→ 201 { project }   （同一 requestId 重发 → 200，返回同一个项目）</code></pre></div>
+<ul><li>项目名 1–128 字；与站内现有项目重名返回 409 <code>name_conflict</code>。</li><li>返回时仓库通常已经 <code>ready</code>；若是 <code>initializing</code>，稍后 <code>GET /projects/:pid</code> 再看；<code>failed</code> 时可以 <code>POST /projects/:pid/init</code> 重试（仅创建者，且项目还没有任何版本）。</li></ul>
+<div class="code"><div class="code-bar"><span>http</span><button type="button" class="copy">复制</button></div><pre><code>POST /api/collab/v1/projects/:pid/versions
+{ &quot;name&quot;: &quot;兑换主流程&quot;, &quot;number&quot;: &quot;V1.0&quot;, &quot;goal&quot;: &quot;完成兑换与订单页&quot;,
+  &quot;description&quot;: [{ &quot;kind&quot;: &quot;新增&quot;, &quot;text&quot;: &quot;积分兑换商品&quot; }] }
+→ 201 { version, targetRef, lastAttempt, indexReport }</code></pre></div>
+<ul><li>主版本从当前正式内容（<code>main</code>）起步；还没有定稿时是一个空的初始提交。</li><li>编号必填，项目内唯一（大小写不敏感，已放弃的也算），不能含 <code>/</code>；重复返回 409 <code>number_conflict</code>。长度上限见能力探测的 <code>limits</code>。</li></ul>
+<p>然后 clone、切到版本分支、写文件（含 <code>AGENTS.md</code>）、提交、推送到 <code>version.branch</code>（第 4 节）。推送后 <code>GET /versions/:vid</code> 里 <code>hasContent</code> 变为 <code>true</code>，<code>headOid</code> 等于你推上去的提交。</p>
+<h3 id="s14">6.2 继续修改草稿</h3>
+<ul><li>内容：在版本分支上继续提交、推送即可，次数不限，可以强推。</li><li>名称、目标、描述：<code>PATCH /versions/:vid { name?, goal?, description?, expectedRev }</code>。只有草稿能改；作者改自己的版本，项目创建者和管理员能改所有人的版本；编号不能改。</li></ul>
+<h3 id="s15">6.3 申请定稿与审核</h3>
+<div class="code"><div class="code-bar"><span>http</span><button type="button" class="copy">复制</button></div><pre><code>GET  /api/collab/v1/versions/:vid/index-check          ← 先预检项目索引（第 5 节）
+POST /api/collab/v1/versions/:vid/submit
+{ &quot;expectedRev&quot;: 3, &quot;opId&quot;: &quot;&lt;UUID&gt;&quot;, &quot;description&quot;: [ …可选，最终描述… ] }</code></pre></div>
+<ul><li><code>description</code> 可选：<strong>不传则沿用当前描述</strong>；传了就整体替换（传 <code>[]</code> 会清空）。</li><li>只有版本作者能申请，版本必须是草稿。</li><li>版本还没推过内容（<code>hasContent: false</code>）也能申请，工具最好在申请前检查并提醒用户。</li><li>返回的 <code>result</code>：</li></ul>
+<div class="table"><table><thead><tr><th>result</th><th>HTTP</th><th>含义</th><th>工具接下来</th></tr></thead><tbody><tr><td><code>pending</code></td><td>200</td><td>已进入待审核，等创建者审核。附 <code>indexReport</code>，有问题建议先补</td><td>把 <code>indexReport.problems</code> 给用户看；之后轮询版本状态</td></tr><tr><td><code>final</code></td><td>200</td><td>已定稿（创建者自己的版本申请即定稿）</td><td>拉回正式内容（6.5）</td></tr><tr><td><code>executing</code></td><td>202</td><td>定稿还在处理中</td><td>隔 1–2 秒 <code>GET /versions/:vid</code>，直到 <code>state</code> 变成 <code>final</code> 或 <code>draft</code></td></tr></tbody></table></div>
+<ul><li>定稿失败（如 <code>behind_target</code>、<code>index_invalid</code>、<code>maint_contaminated</code>）返回错误，版本已回到草稿，<code>details.attemptId</code> 是这次尝试的编号，原因同时写进版本的 <code>lastReason</code>。</li></ul>
+<p>待审核阶段：</p>
+<div class="table"><table><thead><tr><th>动作</th><th>接口</th><th>谁能做</th></tr></thead><tbody><tr><td>撤回（回到草稿，可继续推送）</td><td><code>POST /versions/:vid/withdraw { expectedRev? }</code></td><td>作者</td></tr><tr><td>通过（定稿）</td><td><code>POST /versions/:vid/approve { expectedRev, opId }</code></td><td>仅项目创建者</td></tr><tr><td>退回（附原因，回到草稿）</td><td><code>POST /versions/:vid/return { reason, expectedRev }</code></td><td>仅项目创建者</td></tr></tbody></table></div>
+<p>待审核时内容已冻结：作者不能推送，任何人都不能改版本信息。审核人看到的就是申请时那一刻的内容（<code>headOid</code>）。</p>
+<h3 id="s16">6.4 查看版本内容</h3>
+<div class="table"><table><thead><tr><th>接口</th><th>返回</th></tr></thead><tbody><tr><td><code>GET /versions/:vid/commits</code></td><td>本版本的提交记录（新到旧）</td></tr><tr><td><code>GET /versions/:vid/diff[?against=base]</code></td><td>相对目标线（默认）或起点的文件级差异</td></tr><tr><td><code>GET /versions/:vid/tree?path=&lt;目录&gt;</code></td><td>目录列表，<code>path</code> 为空表示根目录</td></tr><tr><td><code>GET /versions/:vid/raw?path=&lt;文件&gt;</code></td><td>文件原文（HTML、SVG 按纯文本返回，不在主站执行）</td></tr><tr><td><code>POST /versions/:vid/preview-link { path? }</code></td><td>预览地址 <code>{ url, expiresAt }</code>，有效 1 小时，可在浏览器打开 Demo</td></tr><tr><td><code>GET /versions/:vid/agent-prompt</code></td><td>一段给 Agent 的说明（版本信息、读取方式、Git 命令），可直接粘贴给 Claude Code 等</td></tr><tr><td><code>GET /versions/:vid/index-check</code></td><td>项目索引预检（第 5 节）</td></tr></tbody></table></div>
+<p>这些接口读的都是该版本「当前可见」的提交：草稿读分支最新，待审核读冻结提交，定稿读定稿提交。</p>
+<h3 id="s17">6.5 拉回正式内容</h3>
+<p>定稿后：<code>main</code>（或修订的维护线）指向定稿提交，标签 <code>release/&lt;编号&gt;</code> 指向同一提交，标签说明里有版本名称、目标、描述、作者和审核人。</p>
+<div class="code"><div class="code-bar"><span>bash</span><button type="button" class="copy">复制</button></div><pre><code>git fetch origin main --tags
+git rev-parse 'release/V1.0^{commit}'   # 等于定稿版本的 headOid</code></pre></div>
+<p>项目的 <code>official</code> 字段给出最近一次定稿的版本与提交。</p>
+<h3 id="s18">6.6 基于定稿开修订</h3>
+<p>已定稿的版本发现问题，开一个修订：</p>
+<div class="code"><div class="code-bar"><span>http</span><button type="button" class="copy">复制</button></div><pre><code>POST /api/collab/v1/projects/:pid/versions
+{ &quot;name&quot;: &quot;修正兑换按钮文案&quot;, &quot;sourceFinalId&quot;: &quot;&lt;该系列当前定稿的版本ID&gt;&quot; }</code></pre></div>
+<ul><li>修订从该系列当前定稿起步；<code>number</code> 不传时平台给默认编号（<code>V1.0</code> 的修订依次为 <code>V1.0.1</code>、<code>V1.0.2</code>…）。</li><li><code>sourceFinalId</code> 必须是这个系列<strong>当前</strong>的定稿（系列里已有更新的修订定稿时，要基于那个），否则 400，<code>details.currentFinalId</code> 告诉你应该用哪个。</li><li>修订的目标线：正式线还停在该系列定稿上时是 <code>main</code>；正式线已经往前走了（有更新的主版本定稿）时是维护线 <code>maint/&lt;系列ID&gt;</code>，修订不会影响新版本。目标线见版本详情的 <code>targetRef</code>。</li></ul>
+<h3 id="s19">6.7 被别人先定稿了：同步后再申请</h3>
+<p>版本起步后，目标线上又有别的版本定稿，你的版本就「落后」了（<code>behindTarget: true</code>）。这时申请会返回 409 <code>behind_target</code>。平台不替你合并，工具在本机合并：</p>
+<div class="code"><div class="code-bar"><span>bash</span><button type="button" class="copy">复制</button></div><pre><code># targetRef 来自 GET /versions/:vid，例如 refs/heads/main
+git fetch origin &lt;targetRef&gt;
+git merge FETCH_HEAD            # 有冲突时交给用户解决
+git push origin HEAD:&lt;branch&gt;</code></pre></div>
+<p>推送后再申请（重新读一次版本拿新的 <code>rev</code>）。</p>
+<p>修订走维护线时还有一条检查：维护线上的修订不能混入别的系列的新定稿，否则返回 409 <code>maint_contaminated</code>。修订只同步自己的目标线，不要合并 <code>main</code>。</p>
+<h3 id="s20">6.8 放弃与恢复</h3>
+<ul><li><code>POST /versions/:vid/abandon { expectedRev? }</code>：草稿或待审核可以放弃，作者或项目创建者操作。编号不能再用。</li><li><code>POST /versions/:vid/resume { expectedRev? }</code>：恢复为草稿。</li><li>列表默认不含已放弃的版本，要看加 <code>?includeAbandoned=1</code>。</li></ul>
+<h3 id="s21">6.9 成员管理</h3>
+<div class="table"><table><thead><tr><th>动作</th><th>接口</th><th>谁能做</th></tr></thead><tbody><tr><td>看成员</td><td><code>GET /projects/:pid/members</code> → <code>{ members: [{ userId, name, role, addedAt }] }</code></td><td>成员</td></tr><tr><td>选人</td><td><code>GET /projects/:pid/member-candidates</code> → <code>{ users: [{ id, name, isMember }] }</code>：站内全部有效账号，<code>isMember</code> 标出已在项目里的</td><td>仅创建者</td></tr><tr><td>加人</td><td><code>POST /projects/:pid/members { userId 或 name, role? }</code> → 201 <code>{ member }</code>；<code>role</code> 为 <code>admin</code> 或 <code>member</code>（默认）</td><td>仅创建者</td></tr><tr><td>改角色</td><td><code>PATCH /projects/:pid/members/:uid { role }</code> → <code>{ member }</code></td><td>仅创建者</td></tr><tr><td>移除</td><td><code>DELETE /projects/:pid/members/:uid</code> → <code>{ removed }</code></td><td>仅创建者</td></tr></tbody></table></div>
+<ul><li>创建者（<code>lead</code>）的角色不能改、不能被移除。</li><li>已是成员再加返回 409 <code>name_conflict</code>；账号不存在 404。</li><li>移除立即生效：被移除的人马上拉不了、推不了 Git；私有项目的 HTTP 接口对他按不存在处理（404），团队可见的项目他仍能只读，写操作返回 403 <code>not_member</code>。</li></ul>
+<h3 id="s22">6.10 分享链接</h3>
+<p>一个项目最多一条有效的访客链接。访客打开后能看版本列表和每个版本的文件、文档与 Demo（不显示作者、退回原因、提交记录，也不能拉 Git）。</p>
+<div class="table"><table><thead><tr><th>动作</th><th>接口</th><th>返回</th></tr></thead><tbody><tr><td>查看</td><td><code>GET /projects/:pid/share</code></td><td><code>{ share }</code>，没有有效链接时 <code>share</code> 为 <code>null</code></td></tr><tr><td>新建</td><td><code>POST /projects/:pid/share { password? }</code>（密码 6–200 字，可不设）</td><td>201 <code>{ share }</code>；已有有效链接时 409 <code>share_already_exists</code></td></tr><tr><td>设置或修改密码</td><td><code>PATCH /projects/:pid/share { &quot;action&quot;: &quot;set&quot;, &quot;password&quot;: &quot;…&quot; }</code></td><td><code>{ share }</code>，<code>passwordVersion</code> +1，已输过旧密码的访客要重新输入</td></tr><tr><td>去掉密码</td><td><code>PATCH /projects/:pid/share { &quot;action&quot;: &quot;remove&quot; }</code></td><td><code>{ share }</code></td></tr><tr><td>撤销</td><td><code>DELETE /projects/:pid/share</code></td><td>204；之后可以再新建一条（链接号不同）</td></tr></tbody></table></div>
+<p><code>share</code> 为 <code>{ shareId, url, createdAt, passwordVersion, hasPassword }</code>，<code>url</code> 就是发给访客的地址。创建者和管理员可以管理分享；没有有效链接时 <code>PATCH</code>、<code>DELETE</code> 返回 404 <code>share_not_found</code>。</p>
+<h2 id="s23">7. 接口清单</h2>
+<p>前缀 <code>&lt;主站&gt;/api/collab/v1</code>。除能力探测外，全部需要 <code>Authorization: Bearer prd_…</code>。</p>
+<div class="table"><table><thead><tr><th>方法与路径</th><th>请求</th><th>成功响应</th><th>谁能调</th></tr></thead><tbody><tr><td><code>GET /</code>（即 <code>/api/collab/v1</code>）</td><td>—</td><td>能力探测（第 1 节）</td><td>任何人，不需登录</td></tr><tr><td><code>GET /projects</code></td><td>—</td><td><code>{ projects }</code>：我能读的协同项目，新的在前</td><td>任何登录用户</td></tr><tr><td><code>POST /projects</code></td><td><code>{ name, visibility, requestId }</code></td><td>201 <code>{ project }</code>（重放 200）</td><td>设置过个人密码的用户</td></tr><tr><td><code>GET /projects/:pid</code></td><td>—</td><td><code>{ project }</code></td><td>可读者</td></tr><tr><td><code>POST /projects/:pid/init</code></td><td>—</td><td><code>{ project }</code></td><td>创建者，且仓库初始化失败、没有任何版本</td></tr><tr><td><code>GET /projects/:pid/versions[?includeAbandoned=1]</code></td><td>—</td><td><code>{ versions }</code>：主版本倒序，每个带 <code>revisions</code>（修订，倒序）</td><td>可读者</td></tr><tr><td><code>POST /projects/:pid/versions</code></td><td><code>{ name, number?, goal?, description?, sourceFinalId? }</code></td><td>201 版本详情</td><td>成员</td></tr><tr><td><code>GET /versions/:vid</code></td><td>—</td><td><code>{ version, targetRef, lastAttempt, indexReport }</code>（<code>indexReport</code> 仅待审核时有）</td><td>可读者</td></tr><tr><td><code>PATCH /versions/:vid</code></td><td><code>{ name?, goal?, description?, expectedRev }</code></td><td>动作结果</td><td>作者；创建者与管理员可改所有人的</td></tr><tr><td><code>GET /versions/:vid/index-check</code></td><td>—</td><td><code>{ commitOid, indexReport }</code></td><td>可读者</td></tr><tr><td><code>POST /versions/:vid/submit</code></td><td><code>{ expectedRev, opId, description? }</code></td><td>动作结果（见 6.3）</td><td>作者</td></tr><tr><td><code>POST /versions/:vid/withdraw</code></td><td><code>{ expectedRev? }</code></td><td>动作结果</td><td>作者</td></tr><tr><td><code>POST /versions/:vid/approve</code></td><td><code>{ expectedRev, opId }</code></td><td>动作结果</td><td>仅创建者</td></tr><tr><td><code>POST /versions/:vid/return</code></td><td><code>{ reason, expectedRev }</code></td><td>动作结果</td><td>仅创建者</td></tr><tr><td><code>POST /versions/:vid/abandon</code></td><td><code>{ expectedRev? }</code></td><td>动作结果</td><td>作者或创建者</td></tr><tr><td><code>POST /versions/:vid/resume</code></td><td><code>{ expectedRev? }</code></td><td>动作结果</td><td>作者或创建者</td></tr><tr><td><code>GET /versions/:vid/commits</code></td><td>—</td><td><code>{ commits, truncated }</code></td><td>可读者</td></tr><tr><td><code>GET /versions/:vid/diff[?against=base]</code></td><td>—</td><td><code>{ base, head, files }</code></td><td>可读者</td></tr><tr><td><code>GET /versions/:vid/tree?path=</code></td><td>—</td><td><code>{ commitOid, path, entries }</code></td><td>可读者</td></tr><tr><td><code>GET /versions/:vid/raw?path=</code></td><td>—</td><td>文件原文</td><td>可读者</td></tr><tr><td><code>POST /versions/:vid/preview-link</code></td><td><code>{ path? }</code></td><td><code>{ url, expiresAt }</code></td><td>可读者</td></tr><tr><td><code>GET /versions/:vid/agent-prompt</code></td><td>—</td><td><code>{ prompt, gitUrl }</code>（非成员 <code>gitUrl</code> 为 <code>null</code>）</td><td>可读者</td></tr><tr><td><code>GET /projects/:pid/members</code></td><td>—</td><td><code>{ members }</code></td><td>成员</td></tr><tr><td><code>GET /projects/:pid/member-candidates</code></td><td>—</td><td><code>{ users }</code></td><td>仅创建者</td></tr><tr><td><code>POST /projects/:pid/members</code></td><td><code>{ userId 或 name, role? }</code></td><td>201 <code>{ member }</code></td><td>仅创建者</td></tr><tr><td><code>PATCH /projects/:pid/members/:uid</code></td><td><code>{ role }</code></td><td><code>{ member }</code></td><td>仅创建者</td></tr><tr><td><code>DELETE /projects/:pid/members/:uid</code></td><td>—</td><td><code>{ removed }</code></td><td>仅创建者</td></tr><tr><td><code>GET /projects/:pid/share</code></td><td>—</td><td><code>{ share }</code></td><td>创建者、管理员</td></tr><tr><td><code>POST /projects/:pid/share</code></td><td><code>{ password? }</code></td><td>201 <code>{ share }</code></td><td>创建者、管理员</td></tr><tr><td><code>PATCH /projects/:pid/share</code></td><td><code>{ action: &quot;set&quot;, password }</code> 或 <code>{ action: &quot;remove&quot; }</code></td><td><code>{ share }</code></td><td>创建者、管理员</td></tr><tr><td><code>DELETE /projects/:pid/share</code></td><td>—</td><td>204</td><td>创建者、管理员</td></tr></tbody></table></div>
+<p>「动作结果」为 <code>{ result, version, indexReport?, attemptId? }</code>，<code>version</code> 是动作之后的最新版本卡片，<code>result</code> 取 <code>pending</code> / <code>final</code> / <code>executing</code> / <code>draft</code> / <code>abandoned</code>。</p>
+<p>「可读者」= 项目成员；<code>team</code> 可见的项目另含站内所有登录用户（非成员只读，拿不到 Git 地址）。</p>
+<p>账号信息：<code>GET &lt;主站&gt;/api/v1/me</code> → 当前用户 <code>{ id, name, … }</code>。</p>
+<h2 id="s24">8. 错误码与处理</h2>
+<div class="table"><table><thead><tr><th>error_code</th><th>HTTP</th><th>含义</th><th>工具该怎么做</th></tr></thead><tbody><tr><td><code>unauthorized</code></td><td>401</td><td>令牌无效、被撤销或账号停用</td><td>删本地令牌，重新授权</td></tr><tr><td><code>not_found</code></td><td>404</td><td>项目或版本不存在、你从未是成员（私有项目），或服务端没开协同功能</td><td>提示「找不到或没有权限」；能力探测也 404 时提示服务端未开启</td></tr><tr><td><code>forbidden_role</code></td><td>403</td><td>是成员但角色不够，如非作者申请、非创建者审核、非创建者管理成员</td><td>提示需要谁来操作</td></tr><tr><td><code>not_member</code></td><td>403</td><td>你已被移出项目</td><td>提示已被移出</td></tr><tr><td><code>personal_password_required</code></td><td>403</td><td>账号还没设置个人密码</td><td>引导用户去网页设置</td></tr><tr><td><code>validation_error</code></td><td>400</td><td>参数不合法，<code>message</code> 说明原因，<code>details.field</code> 指出字段</td><td>修正参数</td></tr><tr><td><code>name_conflict</code></td><td>409</td><td>项目重名，或该账号已是成员</td><td>换名或忽略</td></tr><tr><td><code>number_conflict</code></td><td>409</td><td>版本编号已被占用</td><td>换编号</td></tr><tr><td><code>state_changed</code></td><td>409</td><td>版本在你读取之后被改过，或当前状态不允许该动作；<code>details</code> 带最新 <code>rev</code> 与 <code>state</code></td><td>重新读取版本，按最新状态再决定</td></tr><tr><td><code>version_not_draft</code></td><td>409</td><td>只有草稿能执行该操作</td><td>刷新状态</td></tr><tr><td><code>version_pending</code></td><td>409</td><td>版本待审核，不能改也不能推</td><td>先撤回</td></tr><tr><td><code>version_finalizing</code></td><td>409</td><td>版本正在定稿</td><td>稍后再看</td></tr><tr><td><code>behind_target</code></td><td>409</td><td>版本落后于目标线</td><td>同步后再申请（6.7）</td></tr><tr><td><code>maint_contaminated</code></td><td>409</td><td>维护线修订混入了别的系列的定稿</td><td>回退到只含本系列内容后再申请</td></tr><tr><td><code>index_invalid</code></td><td>422</td><td><code>AGENTS.md</code> 项目索引不合格，版本已退回草稿</td><td>按 <code>lastReason</code> 补好索引，推送后重新申请</td></tr><tr><td><code>share_already_exists</code></td><td>409</td><td>项目已有有效的分享链接</td><td>用现有链接，或先撤销再新建</td></tr><tr><td><code>share_not_found</code></td><td>404</td><td>项目没有有效的分享链接</td><td>先新建</td></tr><tr><td><code>repo_busy</code></td><td>409</td><td>项目正在处理其他 Git 操作</td><td>稍后用同一请求重试</td></tr><tr><td><code>repo_not_ready</code></td><td>409</td><td>仓库还在初始化或初始化失败</td><td>稍后再试；失败时创建者重试初始化</td></tr><tr><td><code>idempotency_conflict</code></td><td>409</td><td><code>requestId</code> / <code>opId</code> 已被别的操作用过</td><td>换一个新值</td></tr><tr><td><code>gateway_unavailable</code> / <code>authentication_unavailable</code></td><td>503</td><td>服务暂时不可用</td><td>稍后重试；申请与通过用同一个 <code>opId</code> 重试</td></tr></tbody></table></div>
+<p>Git 推送被拒时，git 会打印服务端给出的中文原因（以 <code>remote:</code> 开头），直接展示给用户即可。</p>
+<h2 id="s25">9. 角色与权限</h2>
+<div class="table"><table><thead><tr><th>能力</th><th>创建者（lead）</th><th>管理员（admin）</th><th>成员（member）</th></tr></thead><tbody><tr><td>读项目、版本、内容；拉取 Git</td><td>✓</td><td>✓</td><td>✓</td></tr><tr><td>新建版本与修订；向自己的草稿推送</td><td>✓</td><td>✓</td><td>✓</td></tr><tr><td>改版本名称、目标、描述</td><td>所有人的</td><td>所有人的</td><td>自己的</td></tr><tr><td>申请定稿、撤回</td><td>自己的</td><td>自己的</td><td>自己的</td></tr><tr><td>通过、退回</td><td>✓</td><td>—</td><td>—</td></tr><tr><td>放弃、恢复</td><td>所有人的</td><td>自己的</td><td>自己的</td></tr><tr><td>看成员</td><td>✓</td><td>✓</td><td>✓</td></tr><tr><td>选人、加人、改角色、移除</td><td>✓</td><td>—</td><td>—</td></tr><tr><td>管理分享链接</td><td>✓</td><td>✓</td><td>—</td></tr></tbody></table></div>
+<p>创建者自己的版本申请即定稿，不需要再审核。</p>
+<h2 id="s26">10. 兼容承诺与已知限制</h2>
+<p><strong>兼容承诺（契约版本 1 之内）</strong></p>
+<ul><li>只增字段、接口和错误码，不删除、不改名、不改语义。工具请忽略不认识的字段，遇到不认识的 <code>error_code</code> 按 HTTP 状态码兜底处理。</li><li>有不兼容变化时，接口前缀和 <code>contractVersion</code> 一起升级，旧版本保留一段过渡期。</li></ul>
+<p><strong>已知限制</strong></p>
+<ul><li>令牌没有权限范围：一枚令牌可以做该账号能做的所有事。</li><li>没有状态变化通知，工具需要轮询（建议只轮询自己关心的版本，间隔不小于 5 秒）。</li><li>只支持桌面、命令行和服务端工具；主站不允许浏览器网页跨站调用。</li><li>生产环境暂为 http，令牌在网络上明文传输。</li><li>只有项目创建者能审核，创建者长期不在时待审核版本无法定稿。</li></ul>
+<h2 id="s27">11. 示例脚本</h2>
+<p><a href="quickstart.mjs"><code>quickstart.mjs</code></a> 从零走完：能力探测 → 授权 → 建项目 → 建版本 → 推送 → 预检索引 → 申请即定稿 → 拉回正式内容 → 建分享链接 → 开修订并定稿 → 新版本被抢先定稿后同步再定稿；提供第二个账号的令牌时，再演示「选人加成员 → 成员申请 → 创建者审核通过」。</p>
+<div class="code"><div class="code-bar"><span>bash</span><button type="button" class="copy">复制</button></div><pre><code># 需要 Node 18+、git 2.31+
+node quickstart.mjs --server &lt;主站&gt; --app &lt;工具名&gt;                       # 打开浏览器授权后执行
+PRDLAB_TOKEN=prd_… node quickstart.mjs --server &lt;主站&gt;                    # 已有令牌
+PRDLAB_TOKEN=prd_… PRDLAB_MEMBER_TOKEN=prd_… node quickstart.mjs --server &lt;主站&gt;   # 加演示审核流程</code></pre></div>
+<p>脚本会在 PRD-Lab 上新建一个名为「接入示例 &lt;时间&gt;」的私有项目，本地工作目录在系统临时目录下，结束后删除（加 <code>--keep</code> 保留）。每一步都会核对结果，任何一步与预期不符就停下并打印原因。</p>
+<h2 id="s28">附：版本模型对应建议</h2>
+<p>各工具自己的版本概念不同，建议按下面对应，不要求工具改变本地习惯：</p>
+<div class="table"><table><thead><tr><th>工具里</th><th>PRD-Lab 协同项目里</th></tr></thead><tbody><tr><td>一次要交付的版本（如「V1.3」）</td><td>一个主版本，编号由用户填</td></tr><tr><td>对已交付版本的修补</td><td>修订（<code>sourceFinalId</code> 指向该系列当前定稿）</td></tr><tr><td>本地自动存档、过程提交</td><td>版本分支上的普通提交，推不推、推几次由工具定</td></tr><tr><td>本地「封版」「定稿」</td><td>推送 + 申请定稿；是否成为正式内容以 PRD-Lab 定稿为准，定稿后拉回 <code>release/&lt;编号&gt;</code></td></tr><tr><td>本地自己的标签</td><td>不推送；正式标签只看 <code>release/&lt;编号&gt;</code></td></tr><tr><td>本地私有资料</td><td>推送前排除</td></tr><tr><td>同一版本的多套方案</td><td>方案在工具本地；选定后推到该版本分支（或各开一个版本，用不上的放弃）</td></tr></tbody></table></div>
+<hr>
+<p>本文是接入说明的唯一原稿。改完运行 <code>node integrations/collab/build-html.mjs</code>，重新生成同目录的 <code>接入说明.html</code>（发给接入方查看用）。</p>
+<p class="meta">由 README.md 生成。示例脚本 quickstart.mjs 与本文件放在同一目录。</p>
+</main>
+</div>
+<script>
+document.querySelectorAll(".copy").forEach(function(b){b.addEventListener("click",function(){var t=b.closest(".code").querySelector("code").innerText;navigator.clipboard.writeText(t).then(function(){b.textContent="已复制";setTimeout(function(){b.textContent="复制"},1500)})})});
+var links=[].slice.call(document.querySelectorAll("nav a"));var map={};links.forEach(function(a){map[a.getAttribute("href").slice(1)]=a});
+var io=new IntersectionObserver(function(es){es.forEach(function(e){if(e.isIntersecting){links.forEach(function(a){a.classList.remove("on")});var a=map[e.target.id];if(a)a.classList.add("on")}})},{rootMargin:"0px 0px -75% 0px"});
+document.querySelectorAll("main h2[id],main h3[id]").forEach(function(h){io.observe(h)});
+</script>
+</body>
+</html>

@@ -12,6 +12,7 @@ export function card(over: Partial<CollabVersionCard> = {}): CollabVersionCard {
   const id = over.id ?? `v${seq}`;
   return {
     id,
+    branch: `refs/heads/versions/${id}`,
     projectId: "p1",
     seriesId: over.seriesId ?? id,
     kind: "primary",

@@ -9,6 +9,7 @@ import {
   users,
   type CollabMember,
 } from "@prd-lab/core";
+import { listMemberCandidates } from "@prd-lab/core/repo";
 import type { Session } from "@/lib/api/auth-guard";
 import { isPgError, PG_UNIQUE_VIOLATION } from "@/lib/api/pg-errors";
 import { CollabError, loadReadableProject, readJsonBody, requireMember, type ProjectAccess } from "./service";
@@ -44,6 +45,14 @@ export async function listMembers(session: Session, pid: string): Promise<Respon
   const access = await loadReadableProject(pid, session.userId);
   requireMember(access);
   return Response.json({ contractVersion: CV, members: await listActive(pid) });
+}
+
+/** GET /projects/:pid/member-candidates：站内全部有效账号与是否已是成员，供创建者选人（与加人同一道门）。 */
+export async function listCandidates(session: Session, pid: string): Promise<Response> {
+  const access = await loadReadableProject(pid, session.userId);
+  requireLead(access);
+  const users = (await listMemberCandidates(pid)).map((u) => ({ id: u.id, name: u.name, isMember: u.inTeam }));
+  return Response.json({ contractVersion: CV, users });
 }
 
 /** POST { name | userId, role } 按账号名或用户 ID 加人。 */

@@ -1,10 +1,11 @@
 import os from "node:os";
 import { redirect } from "next/navigation";
-import { Cpu, Lock, ShieldCheck } from "lucide-react";
+import { Cpu, Lock, Plug, ShieldCheck } from "lucide-react";
 import { getSession } from "@/lib/api/auth-guard";
 import { createAccountToken } from "@/lib/auth/account-tokens";
 import { cliApprovalFailure } from "@/lib/account-ui/cli-approval";
 import { ApprovalForm } from "./approval-form";
+import { appNameOf, tokenNameOf } from "./client-name";
 
 /**
  * /cli/auth —— CLI OAuth 授权页
@@ -15,9 +16,12 @@ import { ApprovalForm } from "./approval-form";
  * 3. 未登入 redirect /login?callbackUrl=/cli/auth?...
  * 4. 已登入 渲染卡片 + 授权按钮（server action）
  * 5. server action：建 api_token + 302 to <cb>?token=<plain>&state=<state>
+ *
+ * 工具接入（G-canvas、PM Studio 等）另带 `app=<工具名>`：页面按工具显示，令牌名 `<工具名> on <client>`；
+ * 不带 app 时页面与令牌名保持 prd 命令行原样（见 client-name.ts）。
  */
 
-type SearchParams = Promise<{ cb?: string; state?: string; client?: string }>;
+type SearchParams = Promise<{ cb?: string; state?: string; client?: string; app?: string }>;
 
 function validateCallback(cbRaw: string | undefined): URL | null {
   if (!cbRaw) return null;
@@ -54,14 +58,14 @@ export default async function CliAuthPage({ searchParams }: { searchParams: Sear
     );
   }
 
-  const back = `/cli/auth?cb=${encodeURIComponent(cb.toString())}&state=${encodeURIComponent(state)}${params.client ? `&client=${encodeURIComponent(params.client)}` : ""}`;
+  const app = appNameOf(params.app);
+  const back = `/cli/auth?cb=${encodeURIComponent(cb.toString())}&state=${encodeURIComponent(state)}${params.client ? `&client=${encodeURIComponent(params.client)}` : ""}${app ? `&app=${encodeURIComponent(app)}` : ""}`;
   const login = `/login?reauth=1&callbackUrl=${encodeURIComponent(back)}`;
   const session = await getSession();
   if (!session) redirect(login);
 
   // CLI 端传 ?client=<os.hostname()>；缺省回退到 server hostname（旧 CLI 兼容）
-  const clientHostname = (params.client ?? "").trim() || os.hostname() || "unknown-host";
-  const tokenName = `CLI on ${clientHostname}`;
+  const tokenName = tokenNameOf(app, params.client, os.hostname());
   const userId = session.userId;
   const userName = session.userName;
 
@@ -88,9 +92,9 @@ export default async function CliAuthPage({ searchParams }: { searchParams: Sear
       <div className="w-full max-w-[440px]">
         <div className="text-center mb-6">
           <div className="inline-flex items-center justify-center w-11 h-11 rounded-[var(--radius-md)] bg-ink-900 text-ink-50 mb-3 shadow-[var(--shadow-sm)]">
-            <Cpu size={20} strokeWidth={2.25} />
+            {app ? <Plug size={20} strokeWidth={2.25} /> : <Cpu size={20} strokeWidth={2.25} />}
           </div>
-          <h1 className="text-[20px] font-semibold tracking-tight text-ink-900">授权 CLI 访问</h1>
+          <h1 className="text-[20px] font-semibold tracking-tight text-ink-900">{app ? `授权「${app}」访问 PRD-Lab` : "授权 CLI 访问"}</h1>
           <p className="text-[13px] text-ink-500 mt-1">
             登入身份：<span className="font-medium text-ink-700">{userName}</span>
           </p>
@@ -110,21 +114,27 @@ export default async function CliAuthPage({ searchParams }: { searchParams: Sear
           </div>
 
           <div className="text-[12px] text-[color:var(--color-warning)] bg-[color:var(--color-warning-bg)] rounded-[var(--radius-sm)] px-3 py-2 mb-4 leading-relaxed">
-            授予 token 等同于您的账户权限。仅在受信终端运行 <code className="font-mono">prd login</code>
-            时点击授权。
+            {app ? (
+              <>授权后，「{app}」将获得与你账户相同的权限。只在你刚刚从「{app}」发起登录时点击；不是你发起的，请直接关闭本页。</>
+            ) : (
+              <>
+                授予 token 等同于您的账户权限。仅在受信终端运行 <code className="font-mono">prd login</code>
+                时点击授权。
+              </>
+            )}
           </div>
 
-          <ApprovalForm action={approve} />
+          <ApprovalForm action={approve} submitLabel={app ? `授权并返回「${app}」` : "授权并返回 CLI"} />
 
           <div className="flex items-center gap-3 text-[11px] text-ink-500 mt-4 pt-4 border-t border-ink-150">
             <span className="inline-flex items-center gap-1">
               <ShieldCheck size={11} strokeWidth={2.25} className="text-ink-400" />
-              token 落盘 ~/.prdrc (0600)
+              {app ? "token 只发往上方回调地址" : "token 落盘 ~/.prdrc (0600)"}
             </span>
             <span className="text-ink-300">·</span>
             <span className="inline-flex items-center gap-1">
               <Lock size={11} strokeWidth={2.25} className="text-ink-400" />
-              可在 prd auth list/revoke 管理
+              {app ? "可在「设置 → 令牌」撤销" : "可在 prd auth list/revoke 管理"}
             </span>
           </div>
         </div>

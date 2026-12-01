@@ -3,6 +3,7 @@ import { and, desc, eq, sql } from "drizzle-orm";
 import {
   ACTION_FROM_STATES,
   COLLAB_CONTRACT_VERSION,
+  COLLAB_FIELD_LIMITS,
   collabFinalAttempts,
   collabVersions,
   db,
@@ -15,6 +16,7 @@ import {
   type CollabVersionState,
   type FinalAttemptView,
   type FinalizeResponse,
+  type IndexCheckApiResponse,
   type IndexReport,
   type VersionDetailResponse,
 } from "@prd-lab/core";
@@ -25,6 +27,7 @@ import {
   buildCard,
   CollabError,
   commitRange,
+  descriptionOf,
   groupCards,
   listVersionRows,
   loadGitContext,
@@ -101,6 +104,15 @@ async function detailOf(access: ProjectAccess, version: VersionRow): Promise<Ver
 export async function versionDetail(session: Session, vid: string): Promise<Response> {
   const { access, version } = await loadReadableVersion(vid, session.userId);
   return Response.json(await detailOf(access, version));
+}
+
+/** GET /versions/:vid/index-check：按当前可见提交检查项目索引，供申请前预检（创建者自己的版本申请即定稿，不合格直接失败）。 */
+export async function versionIndexCheck(session: Session, vid: string): Promise<Response> {
+  const { access, version } = await loadReadableVersion(vid, session.userId);
+  requireReady(access);
+  const commitOid = visibleOid(version, await loadGitContext(access.project.id));
+  const body: IndexCheckApiResponse = { contractVersion: CV, commitOid, indexReport: await gateway.indexCheck(access.project.id, commitOid) };
+  return Response.json(body);
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -337,7 +349,9 @@ export async function returnVersion(session: Session, vid: string, request: Requ
   const { access, version } = await loadForWrite(session, vid);
   const body = await readJsonBody(request);
   const reason = typeof body.reason === "string" ? body.reason.trim() : "";
-  if (!reason || reason.length > 2000) throw new CollabError("validation_error", "reason required (1..2000)");
+  if (!reason || reason.length > COLLAB_FIELD_LIMITS.returnReason) {
+    throw new CollabError("validation_error", `reason required (1..${COLLAB_FIELD_LIMITS.returnReason})`);
+  }
   requireReviewer(session, access);
   requireState("return", version);
   requireRevMatch(version, parseRev(body.expectedRev));
@@ -446,7 +460,8 @@ export async function submitVersion(session: Session, vid: string, request: Requ
   if (!opId) throw new CollabError("validation_error", "opId required (1..64 chars of A-Z a-z 0-9 _ . : -)");
   const expectedRev = parseRev(body.expectedRev);
   if (expectedRev === null) throw new CollabError("validation_error", "expectedRev required");
-  const description = parseDescription(body.description);
+  // 不传 description 沿用当前描述（2026-12-01：避免外部工具漏传把描述清空）；传了整体替换
+  const description = body.description === undefined ? descriptionOf(version) : parseDescription(body.description);
   if (!description) throw new CollabError("validation_error", "description must be [{ kind?: 新增|调整|修复, text }]");
   requireAuthor(session, version);
 

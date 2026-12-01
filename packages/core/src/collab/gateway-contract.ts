@@ -13,6 +13,9 @@ export const GATEWAY_SECRET_HEADER = "x-collab-internal-secret";
 /** Git Smart HTTP 对外路径前缀：<主站 host>/git/<projectId>.git/... 由 nginx 转发到 gateway。 */
 export const GIT_HTTP_PREFIX = "/git";
 
+/** 推送上限默认值：gateway 读 COLLAB_GW_MAX_PUSH_BYTES / COLLAB_GW_REQUEST_TIMEOUT_MS 覆盖；主站能力接口按同名 env 报给客户端。 */
+export const COLLAB_PUSH_LIMIT_DEFAULTS = { maxPushBytes: 100 * 1024 * 1024, requestTimeoutMs: 10 * 60_000 } as const;
+
 export const GATEWAY_ERROR_STATUS = {
   unauthorized: 401,
   not_found: 404,

@@ -1,6 +1,7 @@
 import { and, asc, eq, inArray, isNull } from "drizzle-orm";
 import {
   canReadCollabOnline,
+  COLLAB_FIELD_LIMITS,
   collabFinalAttempts,
   collabVersions,
   compareVersionNumbers,
@@ -11,6 +12,7 @@ import {
   isUuid,
   MAIN_REF,
   users,
+  versionBranchRef,
   versions,
   type CollabMembership,
   type CollabProjectRow,
@@ -229,6 +231,7 @@ export async function buildCard(pid: string, v: VersionRow, ctx: GitContext): Pr
   ]);
   return {
     id: v.id,
+    branch: versionBranchRef(v.id),
     projectId: v.projectId,
     seriesId: v.seriesId,
     kind: v.kind,
@@ -348,12 +351,12 @@ export async function officialOf(projectIds: string[]) {
 
 export function parseDescription(raw: unknown): DescriptionItem[] | null {
   if (raw === undefined) return [];
-  if (!Array.isArray(raw) || raw.length > 200) return null;
+  if (!Array.isArray(raw) || raw.length > COLLAB_FIELD_LIMITS.descriptionItems) return null;
   const out: DescriptionItem[] = [];
   for (const it of raw) {
     if (typeof it !== "object" || it === null) return null;
     const { kind, text } = it as Record<string, unknown>;
-    if (typeof text !== "string" || !text.trim() || text.length > 2000) return null;
+    if (typeof text !== "string" || !text.trim() || text.length > COLLAB_FIELD_LIMITS.descriptionText) return null;
     if (kind !== undefined && kind !== "新增" && kind !== "调整" && kind !== "修复") return null;
     out.push(kind ? { kind, text: text.trim() } : { text: text.trim() });
   }
@@ -363,12 +366,12 @@ export function parseDescription(raw: unknown): DescriptionItem[] | null {
 export function parseName(raw: unknown): string | null {
   if (typeof raw !== "string") return null;
   const s = raw.trim();
-  return s && s.length <= 255 ? s : null;
+  return s && s.length <= COLLAB_FIELD_LIMITS.versionName ? s : null;
 }
 
 export function parseGoal(raw: unknown): string | null | undefined {
   if (raw === undefined || raw === null) return undefined;
-  if (typeof raw !== "string" || raw.length > 5000) return null;
+  if (typeof raw !== "string" || raw.length > COLLAB_FIELD_LIMITS.goal) return null;
   return raw.trim();
 }
 

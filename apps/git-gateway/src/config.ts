@@ -1,5 +1,6 @@
 import { fileURLToPath } from "node:url";
 import path from "node:path";
+import { COLLAB_PUSH_LIMIT_DEFAULTS } from "@prd-lab/core";
 
 /**
  * gateway 运行配置。生产只从环境变量读取（见 main.ts）；测试直接构造。
@@ -50,8 +51,8 @@ export function configFromEnv(): GatewayConfig {
     internalSecret,
     hooksDir: path.resolve(process.env.COLLAB_GW_HOOKS_DIR || DEFAULT_HOOKS_DIR),
     lockTimeoutMs: int("COLLAB_GW_LOCK_TIMEOUT_MS", 30_000),
-    maxPushBytes: int("COLLAB_GW_MAX_PUSH_BYTES", 100 * 1024 * 1024),
-    requestTimeoutMs: int("COLLAB_GW_REQUEST_TIMEOUT_MS", 10 * 60_000),
+    maxPushBytes: int("COLLAB_GW_MAX_PUSH_BYTES", COLLAB_PUSH_LIMIT_DEFAULTS.maxPushBytes),
+    requestTimeoutMs: int("COLLAB_GW_REQUEST_TIMEOUT_MS", COLLAB_PUSH_LIMIT_DEFAULTS.requestTimeoutMs),
     recoverIntervalMs: int("COLLAB_GW_RECOVER_INTERVAL_MS", 60_000),
   };
 }

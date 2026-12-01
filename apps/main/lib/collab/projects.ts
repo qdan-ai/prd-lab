@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { and, eq, inArray, isNull, or, sql } from "drizzle-orm";
 import {
   COLLAB_CONTRACT_VERSION,
+  COLLAB_FIELD_LIMITS,
   collabRepos,
   collabVersions,
   db,
@@ -132,7 +133,7 @@ const idemKey = (requestId: string) => `collab:create:${requestId}`;
 export async function createProject(session: Session, request: Request, origin: string): Promise<Response> {
   const body = await readJsonBody(request);
   const name = typeof body.name === "string" ? body.name.trim() : "";
-  if (!name || name.length > 128) throw new CollabError("validation_error", "invalid name");
+  if (!name || name.length > COLLAB_FIELD_LIMITS.projectName) throw new CollabError("validation_error", "invalid name");
   if (body.visibility !== "team" && body.visibility !== "private") {
     throw new CollabError("validation_error", "visibility must be team or private");
   }

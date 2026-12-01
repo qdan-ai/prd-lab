@@ -28,6 +28,7 @@ import {
   CollabError,
   groupCards,
   listVersionRows,
+  loadReadableProject,
   loadGitContext,
   loadVersionRow,
   visibleOid,
@@ -65,6 +66,12 @@ async function collabProjectOfShare(shareId: string): Promise<CollabProjectRow |
 // 分享管理分支（/api/v1/versions/[vid]/shares、/api/v1/shares/[shareId]）
 
 type ShareView = { shareId: string; createdAt: Date; passwordVersion: number; hasPassword: boolean };
+
+/** 响应体：给了 origin（协同接口 /api/collab/v1/projects/:pid/share）时带 contractVersion 与访客入口 url；旧路径不变。 */
+function shareBody(share: ShareView | null, origin?: string) {
+  if (origin === undefined) return { share };
+  return { contractVersion: CV, share: share && { ...share, url: `${origin}/share/${share.shareId}` } };
+}
 
 async function shareView(where: ReturnType<typeof and>): Promise<ShareView | null> {
   const [row] = await db
@@ -109,16 +116,16 @@ async function readBody(request: Request): Promise<unknown | Response> {
 }
 
 /** GET /api/v1/versions/:vid/shares 的 collab 分支；不是协同项目返回 null（走原逻辑）。 */
-export async function collabSharesGet(vid: string, session: Session): Promise<Response | null> {
+export async function collabSharesGet(vid: string, session: Session, origin?: string): Promise<Response | null> {
   const project = await collabProjectOfVersion(vid);
   if (!project) return null;
   const denied = await shareManagerCheck(project, session);
   if (denied) return denied;
-  return Response.json({ share: await shareView(and(eq(shareLinks.versionId, vid), isNull(shareLinks.revokedAt))) });
+  return Response.json(shareBody(await shareView(and(eq(shareLinks.versionId, vid), isNull(shareLinks.revokedAt))), origin));
 }
 
 /** POST /api/v1/versions/:vid/shares 的 collab 分支：一个协同项目最多一条有效分享。 */
-export async function collabSharesPost(vid: string, session: Session, request: Request): Promise<Response | null> {
+export async function collabSharesPost(vid: string, session: Session, request: Request, origin?: string): Promise<Response | null> {
   const project = await collabProjectOfVersion(vid);
   if (!project) return null;
   const denied = await shareManagerCheck(project, session);
@@ -140,7 +147,7 @@ export async function collabSharesPost(vid: string, session: Session, request: R
     if (isPgError(e, PG_UNIQUE_VIOLATION)) return errorResponse("share_already_exists");
     throw e;
   }
-  return Response.json({ share: await shareView(and(eq(shareLinks.id, id))) }, { status: 201 });
+  return Response.json(shareBody(await shareView(and(eq(shareLinks.id, id))), origin), { status: 201 });
 }
 
 async function loadCollabShare(shareId: string, session: Session) {
@@ -155,7 +162,7 @@ async function loadCollabShare(shareId: string, session: Session) {
 }
 
 /** PATCH /api/v1/shares/:shareId 的 collab 分支：{ action: "set", password } 改密码（pv+1）/ { action: "remove" }。 */
-export async function collabSharePatch(shareId: string, session: Session, request: Request): Promise<Response | null> {
+export async function collabSharePatch(shareId: string, session: Session, request: Request, origin?: string): Promise<Response | null> {
   const lookup = await loadCollabShare(shareId, session);
   if (!lookup) return null;
   if (lookup.denied) return lookup.denied;
@@ -176,7 +183,7 @@ export async function collabSharePatch(shareId: string, session: Session, reques
   await db.update(shareLinks).set(set).where(and(eq(shareLinks.id, shareId), isNull(shareLinks.revokedAt)));
   const share = await shareView(and(eq(shareLinks.id, shareId), isNull(shareLinks.revokedAt)));
   if (!share) return errorResponse("share_not_found");
-  return Response.json({ share });
+  return Response.json(shareBody(share, origin));
 }
 
 /** DELETE /api/v1/shares/:shareId 的 collab 分支：撤销（写 revoked_at）。 */
@@ -186,6 +193,27 @@ export async function collabShareDelete(shareId: string, session: Session): Prom
   if (lookup.denied) return lookup.denied;
   await db.update(shareLinks).set({ revokedAt: new Date() }).where(and(eq(shareLinks.id, shareId), isNull(shareLinks.revokedAt)));
   return new Response(null, { status: 204 });
+}
+
+/**
+ * /api/collab/v1/projects/:pid/share（GET / POST / PATCH / DELETE）：按项目管理分享，不必知道系统方案 ID，
+ * 与旧路径同一套逻辑与权限（lead/admin）。PATCH / DELETE 作用于当前有效链接，没有则 share_not_found。
+ */
+export async function collabProjectShare(session: Session, pid: string, request: Request, origin: string): Promise<Response> {
+  const access = await loadReadableProject(pid, session.userId);
+  const vid = access.systemVersionId;
+  if (request.method === "GET") return (await collabSharesGet(vid, session, origin))!;
+  if (request.method === "POST") return (await collabSharesPost(vid, session, request, origin))!;
+  const denied = await shareManagerCheck((await collabProjectOfVersion(vid))!, session);
+  if (denied) return denied;
+  const [active] = await db
+    .select({ id: shareLinks.id })
+    .from(shareLinks)
+    .where(and(eq(shareLinks.versionId, vid), isNull(shareLinks.revokedAt)))
+    .limit(1);
+  if (!active) return errorResponse("share_not_found");
+  if (request.method === "PATCH") return (await collabSharePatch(active.id, session, request, origin))!;
+  return (await collabShareDelete(active.id, session))!;
 }
 
 // ---------------------------------------------------------------------------------------------

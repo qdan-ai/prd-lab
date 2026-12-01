@@ -6,6 +6,7 @@ import type { IndexReport } from "./gateway-contract";
  *
  * 专节格式：根目录 AGENTS.md 里由 begin/end marker 包住的唯一一节，内含一个 `## 项目索引` 标题和一个 ```json prdlab-index 代码块。
  * 检查项：marker 唯一且有序；字段齐全，简介、目标、资料、阅读顺序非空；相对路径不越界、大小写精确、文件存在；
+ * versionId 可省略（并行版本都改这一行会在同步时冲突，2026-12-01 用户定）；写了必须是字符串；
  * readingOrder 只引用索引内（documents / demos）的入口。
  *
  * pathExists 由调用方按 Git 树精确匹配（区分大小写）实现；本函数只做格式与规则判断。
@@ -100,8 +101,9 @@ export async function checkProjectIndex(
   if (data.format !== INDEX_FORMAT) {
     problems.push({ code: "format_invalid", message: `format 必须是 ${INDEX_FORMAT}` });
   }
-  for (const key of ["projectId", "versionId"] as const) {
-    if (!isNonEmptyString(data[key])) problems.push({ code: "field_missing", message: `缺少字段 ${key}` });
+  if (!isNonEmptyString(data.projectId)) problems.push({ code: "field_missing", message: "缺少字段 projectId" });
+  if (data.versionId !== undefined && typeof data.versionId !== "string") {
+    problems.push({ code: "field_invalid", message: "versionId 写了就必须是字符串（也可以省略）" });
   }
   if (!isNonEmptyString(data.introduction)) problems.push({ code: "field_missing", message: "简介 introduction 不能为空" });
   if (!isNonEmptyString(data.workGoal)) problems.push({ code: "field_missing", message: "目标 workGoal 不能为空" });

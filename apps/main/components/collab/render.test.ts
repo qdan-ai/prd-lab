@@ -180,7 +180,7 @@ describe("项目顶部", () => {
 describe("访客页（分享链接）", () => {
   const SHARE = "share1";
   const visitor = (over: Partial<CollabVisitorVersionCard>): CollabVisitorVersionCard => {
-    const { author: _a, commitCount: _c, behindTarget: _b, lastReason: _l, rev: _r, projectId: _p, ...rest } = card(over);
+    const { author: _a, commitCount: _c, behindTarget: _b, lastReason: _l, rev: _r, projectId: _p, branch: _br, ...rest } = card(over);
     return rest;
   };
   const list: VisitorVersionListResponse = {

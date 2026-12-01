@@ -57,6 +57,13 @@ describe("AGENTS.md 项目索引检查（P7 / AC-17）", () => {
     expect(codes).toContain("format_invalid");
     expect(codes.filter((c) => c === "field_missing").length).toBeGreaterThanOrEqual(4);
   });
+  it("versionId 可省略（并行版本同步不再因这一行冲突）；写了必须是字符串；projectId 仍必填", async () => {
+    const { versionId: _v, ...noVersion } = good;
+    expect(await checkProjectIndex(agents(noVersion), exists)).toEqual({ ok: true, problems: [] });
+    expect((await checkProjectIndex(agents({ ...good, versionId: 3 }), exists)).problems.map((p) => p.code)).toEqual(["field_invalid"]);
+    const { projectId: _p, ...noProject } = good;
+    expect((await checkProjectIndex(agents(noProject), exists)).problems.map((p) => p.code)).toEqual(["field_missing"]);
+  });
   it("路径越界、大小写不符、文件不存在、阅读顺序引用索引外入口", async () => {
     const r = await checkProjectIndex(
       agents({

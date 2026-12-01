@@ -1,4 +1,5 @@
 import type { CommitRecord, DescriptionItem, DiffEntry, IndexReport, TreeEntry } from "./gateway-contract";
+import { MAX_NUMBER_LENGTH } from "./number";
 import type { CollabVersionState } from "./state";
 
 /**
@@ -31,6 +32,8 @@ export type CollabProject = {
 
 export type CollabVersionCard = {
   id: string;
+  /** 版本分支 `refs/heads/versions/<id>`：作者往这里推内容 */
+  branch: string;
   projectId: string;
   seriesId: string;
   kind: "primary" | "revision";
@@ -93,7 +96,8 @@ export type CreateVersionRequest = {
   sourceFinalId?: string;
 };
 export type PatchVersionRequest = { name?: string; goal?: string; description?: DescriptionItem[]; expectedRev: number };
-export type SubmitVersionRequest = { description: DescriptionItem[]; expectedRev: number; opId: string };
+/** description 整体替换版本描述；不传则沿用当前描述。 */
+export type SubmitVersionRequest = { description?: DescriptionItem[]; expectedRev: number; opId: string };
 export type ApproveVersionRequest = { expectedRev: number; opId: string };
 export type ReturnVersionRequest = { reason: string; expectedRev: number };
 
@@ -101,8 +105,34 @@ export type CommitsResponse = { contractVersion: number; commits: CommitRecord[]
 export type DiffApiResponse = { contractVersion: number; base: string; head: string; files: DiffEntry[] };
 export type TreeApiResponse = { contractVersion: number; commitOid: string; path: string; entries: TreeEntry[] };
 
+/** GET /versions/:vid/index-check：按该版本当前可见提交检查 AGENTS.md 项目索引（申请前预检）。 */
+export type IndexCheckApiResponse = { contractVersion: number; commitOid: string; indexReport: IndexReport };
+
 /** POST /versions/:vid/preview-link → 预览签名地址（设计 T7） */
 export type PreviewLinkResponse = { url: string; expiresAt: string };
+
+/** 字段长度上限：主站校验与能力接口共用。 */
+export const COLLAB_FIELD_LIMITS = {
+  projectName: 128,
+  versionNumber: MAX_NUMBER_LENGTH,
+  versionName: 255,
+  goal: 5000,
+  descriptionItems: 200,
+  descriptionText: 2000,
+  returnReason: 2000,
+} as const;
+
+/**
+ * GET /api/collab/v1（不需登录）：能力探测。功能开关关闭时 404。
+ * Git 地址 = `${gitUrlPrefix}/<项目ID>.git`；授权页 = authorizeUrl（参数见接入说明）。
+ */
+export type CollabMetaResponse = {
+  contractVersion: number;
+  apiPrefix: string;
+  gitUrlPrefix: string;
+  authorizeUrl: string;
+  limits: typeof COLLAB_FIELD_LIMITS & { maxPushBytes: number; pushTimeoutSeconds: number };
+};
 
 /** 新增错误码（主站 errors.ts 需同名登记） */
 export const COLLAB_API_ERRORS = [
@@ -141,6 +171,13 @@ export type ActionResponse = {
 
 export type CollabMember = { userId: string; name: string; role: CollabRole; addedAt: string };
 export type MembersResponse = { contractVersion: number; members: CollabMember[] };
+/** GET /projects/:pid/member-candidates（仅创建者）：站内全部有效账号，供选人加成员。 */
+export type MemberCandidatesResponse = { contractVersion: number; users: Array<{ id: string; name: string; isMember: boolean }> };
+
+/** 项目级分享链接（一个项目最多一条有效）；url 为访客入口。 */
+export type CollabShare = { shareId: string; url: string; createdAt: string; passwordVersion: number; hasPassword: boolean };
+/** GET/POST/PATCH /projects/:pid/share 的响应；GET 没有有效链接时 share 为 null。DELETE 成功为 204。 */
+export type ProjectShareResponse = { contractVersion: number; share: CollabShare | null };
 
 /** GET /versions/:vid/agent-prompt：复制给 Agent 的上下文；非成员不含 Git 地址。 */
 export type AgentPromptResponse = { contractVersion: number; prompt: string; gitUrl: string | null };

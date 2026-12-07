@@ -1,6 +1,7 @@
-import { spawn } from "node:child_process";
+import { spawn, type ChildProcess } from "node:child_process";
 import { randomBytes, timingSafeEqual } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
+import { Transform } from "node:stream";
 import { canUseCollabGit, getCollabMembership, getCollabProject, isUuid } from "@prd-lab/core";
 import { type Ctx } from "./context";
 import { cleanupStaleLocks } from "./repo-ops";
@@ -14,9 +15,18 @@ import { authenticateToken } from "./store";
  * 放行路径只有：GET info/refs?service=git-upload-pack|git-receive-pack、POST git-upload-pack、POST git-receive-pack；
  * 其他（哑协议、objects/*、HEAD 等）一律 404。http-backend 的环境变量从零构造，不把请求头、URL 拼进命令行。
  *
+ * 反向代理半双工约束：git http-backend 的 service_rpc 在读完 stdin 之前就会先输出 200 CGI 响应头；
+ * 若在请求体发完（req end）前就回传响应头给 Nginx，Nginx（ngx_http_upstream_send_response）会停止继续发送剩余请求体，
+ * 导致大包推送永久卡死直至超时。因此响应头与早期 stdout 数据必须暂存到请求体收完（或 cgi 提前退出）后再刷出。
+ *
  * 推送：pre-receive 钩子回调 /internal/hook/pre-receive 时取项目锁（对象已收完并建好索引），
  * 锁一直持有到该 http-backend 进程退出，保证推送检查与写引用之间不会插入状态变化。
  */
+
+/** 请求体尚未收完前，cgi.stdout 的内存暂存上限（正常 git http-backend 此时仅输出 ~160B 响应头）。 */
+const PRE_BODY_STDOUT_HIGH_WATER = 4 * 1024 * 1024;
+/** 中止子进程组时 SIGTERM → SIGKILL 的宽限期，让 git receive-pack 有机会清理 objects/incoming-*。 */
+const KILL_GRACE_MS = 2_000;
 
 type PushSession = {
   projectId: string;
@@ -27,10 +37,23 @@ type PushSession = {
   untrack: (() => void) | null;
 };
 
+type ActiveChild = {
+  locked: () => boolean;
+  terminate: (reason: string) => void;
+};
+
 export class GitHttp {
   private sessions = new Map<string, PushSession>();
+  private active = new Set<ActiveChild>();
 
   constructor(private readonly ctx: Ctx) {}
+
+  /** 停服时终止尚未持锁的在途 Git 子进程组（持锁的写入让其自然完成，避免半截引用锁）。 */
+  closeAll(): void {
+    for (const entry of [...this.active]) {
+      if (!entry.locked()) entry.terminate("server_close");
+    }
+  }
 
   /** 返回 true 表示已处理（路径属于 /git/）。 */
   async handle(req: IncomingMessage, res: ServerResponse, url: URL): Promise<boolean> {
@@ -47,6 +70,7 @@ export class GitHttp {
       return true;
     }
     const projectId = m![1]!;
+    const op = m![2] === "info/refs" ? `info/refs?${service}` : m![2]!;
 
     // 1. 认证：只接受 Basic（密码位为 prd_ 令牌）或 Bearer prd_…
     const token = extractToken(req.headers.authorization);
@@ -76,12 +100,33 @@ export class GitHttp {
       text(res, 409, "项目仓库尚未就绪或已暂停写入\n");
       return true;
     }
+    if (req.destroyed || res.destroyed) return true;
 
-    this.forward(req, res, url, projectId, user.userId, m![2] === "git-receive-pack");
+    // 3. 已知 Content-Length 超限时直接 413，不再派生 git 进程
+    const contentLength = parseContentLength(req.headers["content-length"]);
+    if (contentLength !== null && contentLength > this.ctx.config.maxPushBytes) {
+      console.warn(
+        `[git-gateway] git ${req.method} ${op} project=${projectId} user=${user.userId} status=413 contentLength=${contentLength} max=${this.ctx.config.maxPushBytes}`,
+      );
+      text(res, 413, "推送内容超过上限\n", true);
+      return true;
+    }
+
+    this.forward(req, res, url, projectId, user.userId, op, m![2] === "git-receive-pack", contentLength);
     return true;
   }
 
-  private forward(req: IncomingMessage, res: ServerResponse, url: URL, projectId: string, userId: string, isReceive: boolean): void {
+  private forward(
+    req: IncomingMessage,
+    res: ServerResponse,
+    url: URL,
+    projectId: string,
+    userId: string,
+    op: string,
+    isReceive: boolean,
+    contentLength: number | null,
+  ): void {
+    const startedAt = Date.now();
     const { config } = this.ctx;
     const env: NodeJS.ProcessEnv = this.ctx.git.env({
       GIT_PROJECT_ROOT: config.gitDataDir,
@@ -97,11 +142,13 @@ export class GitHttp {
       GIT_CONFIG_KEY_0: "core.hooksPath",
       GIT_CONFIG_VALUE_0: config.hooksDir,
     });
+    if (contentLength !== null) env.CONTENT_LENGTH = String(contentLength);
     const enc = req.headers["content-encoding"];
     if (typeof enc === "string" && enc) env.HTTP_CONTENT_ENCODING = enc;
     const proto = req.headers["git-protocol"];
     if (typeof proto === "string" && proto) env.GIT_PROTOCOL = proto;
 
+    let sessionClosed = false;
     let onClose: (() => void) | null = null;
     let session: PushSession | null = null;
     if (isReceive) {
@@ -116,6 +163,8 @@ export class GitHttp {
       });
       session = s;
       onClose = () => {
+        if (sessionClosed) return;
+        sessionClosed = true;
         s.closed = true;
         this.sessions.delete(pushId);
         s.untrack?.();
@@ -131,34 +180,177 @@ export class GitHttp {
       };
     }
 
-    const cgi = spawn("git", ["http-backend"], { env, stdio: ["pipe", "pipe", "pipe"] });
+    // detached: true 让 git / git-http-backend / git-receive-pack 落在独立进程组，中止时能整组清理，不遗留孤儿僵尸进程。
+    const cgi = spawn("git", ["http-backend"], { env, stdio: ["pipe", "pipe", "pipe"], detached: true });
     let received = 0;
+    let respBytes = 0;
     let aborted = false;
-    const abort = (status: number, msg: string) => {
-      if (aborted) return;
-      aborted = true;
-      cgi.kill("SIGKILL");
-      if (!res.headersSent) text(res, status, msg);
-      else res.destroy();
+    let abortReason: string | null = null;
+    let finalStatus = 500;
+    let terminated = false;
+    let killTimer: NodeJS.Timeout | null = null;
+
+    const killGroup = (sig: NodeJS.Signals) => {
+      if (cgi.pid) {
+        try {
+          process.kill(-cgi.pid, sig);
+          return;
+        } catch {
+          // 进程组已退出或平台不支持负 PID 时退回单进程信号
+        }
+      }
+      try {
+        cgi.kill(sig);
+      } catch {
+        // 已退出
+      }
     };
-    req.on("data", (chunk: Buffer) => {
-      received += chunk.length;
-      if (received > config.maxPushBytes) abort(413, "推送内容超过上限\n");
-    });
-    req.pipe(cgi.stdin);
-    cgi.stdin.on("error", () => {});
-    res.on("close", () => {
-      // 客户端断开：钩子放行（已持项目锁）后不杀进程，让 receive-pack 自然结束，避免写引用中途被杀留下锁；
-      // 之前的阶段直接结束（receive-pack 读到 EOF 退出，或其钩子回调因会话已关闭被拒）。
-      if (!res.writableFinished && !session?.release) cgi.kill("SIGKILL");
+
+    const terminateCgi = (reason: string) => {
+      if (terminated) return;
+      terminated = true;
+      if (!abortReason) abortReason = reason;
+      cgi.stdin.destroy();
+      killGroup("SIGTERM");
+      killTimer = setTimeout(() => killGroup("SIGKILL"), KILL_GRACE_MS);
+      killTimer.unref();
+    };
+
+    const activeEntry: ActiveChild = {
+      locked: () => Boolean(session?.release),
+      terminate: (reason) => terminateCgi(reason),
+    };
+    this.active.add(activeEntry);
+
+    let reqEnded = req.readableEnded;
+    let head = Buffer.alloc(0);
+    let parsed: { status: number; headers: Record<string, string> } | null = null;
+    const pendingChunks: Buffer[] = [];
+    let pendingBytes = 0;
+    let headersSent = false;
+    let waitingDrain = false;
+    let cgiClosed = false;
+
+    const limiter = new Transform({
+      transform(chunk: Buffer, _enc, cb) {
+        if (aborted) {
+          cb();
+          return;
+        }
+        received += chunk.length;
+        if (received > config.maxPushBytes) {
+          abort(413, "推送内容超过上限\n", "payload_too_large");
+          cb();
+          return;
+        }
+        cb(null, chunk);
+      },
     });
 
-    let head = Buffer.alloc(0);
-    let headersDone = false;
-    cgi.stdout.on("data", (chunk: Buffer) => {
+    const abort = (status: number, msg: string, reason = `abort_${status}`) => {
       if (aborted) return;
-      if (headersDone) {
-        res.write(chunk);
+      aborted = true;
+      abortReason = reason;
+      finalStatus = status;
+      req.unpipe(limiter);
+      limiter.unpipe(cgi.stdin);
+      terminateCgi(reason);
+      if (!res.headersSent && !res.destroyed) {
+        if (status === 499) res.destroy();
+        else text(res, status, msg, true);
+      } else if (!res.destroyed) {
+        res.destroy();
+      }
+    };
+
+    const finishIfReady = () => {
+      if (!cgiClosed || aborted || res.destroyed || waitingDrain || pendingChunks.length > 0) return;
+      if (!headersSent) {
+        finalStatus = 500;
+        text(res, 500, "internal error\n", !reqEnded);
+      } else {
+        res.end();
+      }
+    };
+
+    const writeBodyChunk = (chunk: Buffer): boolean => {
+      if (chunk.length === 0 || aborted || res.destroyed) return true;
+      respBytes += chunk.length;
+      if (!res.write(chunk)) {
+        waitingDrain = true;
+        cgi.stdout.pause();
+        res.once("drain", () => {
+          waitingDrain = false;
+          if (aborted || res.destroyed) return;
+          flushPending();
+          if (!waitingDrain) {
+            if (cgiClosed) finishIfReady();
+            else cgi.stdout.resume();
+          }
+        });
+        return false;
+      }
+      return true;
+    };
+
+    const flushPending = () => {
+      while (pendingChunks.length > 0 && !aborted && !res.destroyed && !waitingDrain) {
+        const buf = pendingChunks.shift()!;
+        pendingBytes -= buf.length;
+        if (!writeBodyChunk(buf)) return;
+      }
+    };
+
+    const flushResponse = () => {
+      if (aborted || res.destroyed || !parsed) return;
+      // 必须等请求体收完（reqEnded）才发送响应头，避免 Nginx 半双工提前停发剩余请求体；
+      // 仅当 cgi 在请求体收完前就退出（cgiClosed）时才立即以 Connection: close 返回错误响应。
+      if (!reqEnded && !cgiClosed) return;
+      if (!headersSent) {
+        const headers = { ...parsed.headers };
+        if (!reqEnded) headers.connection = "close";
+        finalStatus = parsed.status;
+        res.writeHead(parsed.status, headers);
+        headersSent = true;
+      }
+      flushPending();
+      if (!waitingDrain) {
+        if (cgiClosed) finishIfReady();
+        else cgi.stdout.resume();
+      }
+    };
+
+    req.on("end", () => {
+      reqEnded = true;
+      flushResponse();
+    });
+    req.on("error", () => {
+      if (!aborted && !reqEnded && !session?.release) abort(400, "请求中断\n", "req_error");
+    });
+    req.on("close", () => {
+      if (!aborted && !reqEnded && !session?.release) abort(499, "", "req_aborted");
+    });
+    limiter.on("error", () => {});
+    cgi.stdin.on("error", () => {});
+    if (reqEnded) cgi.stdin.end();
+    else req.pipe(limiter).pipe(cgi.stdin);
+
+    res.on("close", () => {
+      // 客户端断开：钩子放行（已持项目锁）后不杀进程，让 receive-pack 自然结束，避免写引用中途被杀留下锁；
+      // 之前的阶段终止整个进程组（receive-pack 读到 EOF / SIGTERM 退出，或其钩子回调因会话已关闭被拒）。
+      if (!cgiClosed && !res.writableFinished && !session?.release) abort(499, "", "client_closed");
+    });
+
+    cgi.stdout.on("data", (chunk: Buffer) => {
+      if (aborted || res.destroyed) return;
+      if (parsed) {
+        if (headersSent && !waitingDrain && pendingChunks.length === 0) {
+          writeBodyChunk(chunk);
+        } else {
+          pendingChunks.push(chunk);
+          pendingBytes += chunk.length;
+          if (!headersSent && pendingBytes >= PRE_BODY_STDOUT_HIGH_WATER) cgi.stdout.pause();
+        }
         return;
       }
       head = Buffer.concat([head, chunk]);
@@ -179,20 +371,38 @@ export class GitHttp {
         if (k.toLowerCase() === "status") status = parseInt(v, 10) || 500;
         else headers[k] = v;
       }
-      res.writeHead(status, headers);
-      headersDone = true;
-      res.write(head.subarray(idx + sep));
+      parsed = { status, headers };
+      finalStatus = status;
+      const rest = head.subarray(idx + sep);
+      head = Buffer.alloc(0);
+      if (rest.length > 0) {
+        pendingChunks.push(rest);
+        pendingBytes += rest.length;
+      }
+      flushResponse();
     });
     cgi.stderr.on("data", (d: Buffer) => process.stderr.write(`[http-backend ${projectId}] ${d}`));
     cgi.on("error", (e) => {
       console.error("[git-gateway] http-backend spawn failed:", e);
-      abort(500, "internal error\n");
-    });
-    cgi.on("close", () => {
+      this.active.delete(activeEntry);
+      if (killTimer) clearTimeout(killTimer);
       onClose?.();
-      if (aborted) return;
-      if (!headersDone) text(res, 500, "internal error\n");
-      else res.end();
+      abort(500, "internal error\n", "spawn_error");
+    });
+    cgi.on("close", (code, signal) => {
+      cgiClosed = true;
+      this.active.delete(activeEntry);
+      if (killTimer) clearTimeout(killTimer);
+      onClose?.();
+      if (!aborted) {
+        if (parsed) flushResponse();
+        finishIfReady();
+      }
+      const ms = Date.now() - startedAt;
+      const level = aborted || (code !== 0 && code !== null) || finalStatus >= 400 ? console.warn : console.log;
+      level(
+        `[git-gateway] git ${req.method} ${op} project=${projectId} user=${userId} status=${finalStatus} reqBytes=${received} respBytes=${respBytes} code=${code ?? "-"} sig=${signal ?? "-"} ms=${ms}${abortReason ? ` abort=${abortReason}` : ""}`,
+      );
     });
   }
 
@@ -201,6 +411,7 @@ export class GitHttp {
    * 锁交给推送会话，http-backend 退出时释放；数据库不可用时整批拒绝。
    */
   async handleHook(req: IncomingMessage, res: ServerResponse): Promise<void> {
+    const startedAt = Date.now();
     const secret = req.headers["x-prdlab-hook-secret"];
     if (typeof secret !== "string" || !safeEqual(secret, this.ctx.hookSecret)) {
       json(res, 403, { ok: false, reason: "forbidden" });
@@ -227,6 +438,7 @@ export class GitHttp {
       const release = await this.ctx.locks.acquire(session.projectId, this.ctx.config.lockTimeoutMs);
       if (session.closed) {
         release();
+        console.warn(`[git-gateway] pre-receive project=${session.projectId} user=${session.userId} refs=${updates.length} result=aborted ms=${Date.now() - startedAt}`);
         json(res, 200, { ok: false, reason: "推送已中断" });
         return;
       }
@@ -234,6 +446,7 @@ export class GitHttp {
       session.untrack = this.ctx.locks.trackWriter(session.projectId);
     } catch (e) {
       if (e instanceof LockTimeoutError) {
+        console.warn(`[git-gateway] pre-receive project=${session.projectId} user=${session.userId} refs=${updates.length} result=repo_busy ms=${Date.now() - startedAt}`);
         json(res, 200, { ok: false, reason: "repo_busy：正在处理其他操作，请稍后重试。本次推送全部未写入。" });
         return;
       }
@@ -242,12 +455,23 @@ export class GitHttp {
     try {
       await this.ctx.hooks.onPushLocked?.(session.projectId);
       const reason = await checkPush(session.projectId, session.userId, updates);
+      console.log(
+        `[git-gateway] pre-receive project=${session.projectId} user=${session.userId} refs=${updates.length} result=${reason ? "denied" : "ok"} ms=${Date.now() - startedAt}`,
+      );
       json(res, 200, reason ? { ok: false, reason } : { ok: true });
     } catch (e) {
       console.error("[git-gateway] push check failed:", e);
       json(res, 200, { ok: false, reason: "PRD-Lab 暂时无法检查推送权限，本次推送全部拒绝，请稍后重试" });
     }
   }
+}
+
+export function parseContentLength(raw: string | string[] | undefined): number | null {
+  if (typeof raw !== "string") return null;
+  const trimmed = raw.trim();
+  if (!/^\d+$/.test(trimmed)) return null;
+  const n = Number(trimmed);
+  return Number.isSafeInteger(n) && n >= 0 ? n : null;
 }
 
 export function extractToken(authz: string | undefined): string | null {
@@ -302,8 +526,11 @@ export function readBody(req: IncomingMessage, limit: number): Promise<Buffer> {
   });
 }
 
-export function text(res: ServerResponse, status: number, body: string): void {
-  res.writeHead(status, { "content-type": "text/plain; charset=utf-8" });
+export function text(res: ServerResponse, status: number, body: string, closeConnection = false): void {
+  res.writeHead(status, {
+    "content-type": "text/plain; charset=utf-8",
+    ...(closeConnection ? { connection: "close" } : {}),
+  });
   res.end(body);
 }
 

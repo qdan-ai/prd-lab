@@ -185,6 +185,7 @@ export async function createGateway(config: GatewayConfig, hooks: TestHooks = {}
     close: () =>
       new Promise<void>((resolve) => {
         if (timer) clearInterval(timer);
+        gitHttp.closeAll();
         server.closeAllConnections?.();
         server.close(() => resolve());
       }),

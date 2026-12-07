@@ -1,7 +1,8 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 });
-import { existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { randomBytes } from "node:crypto";
 import http from "node:http";
 import path from "node:path";
 import { eq } from "drizzle-orm";
@@ -317,5 +318,207 @@ describe("D13 功能开关", () => {
     } finally {
       process.env.COLLAB_ENABLED = "1";
     }
+  });
+});
+
+describe("大包推送、半双工代理与边界防护", () => {
+  /**
+   * 模拟 Nginx 缓冲代理的半双工行为：收齐客户端请求体后分片带 Content-Length 发给 gateway；
+   * 一旦在请求体未发完前就收到 gateway 响应头，立刻停发剩余请求体并记录 earlyResponse=true（复现 Nginx 卡死根因）。
+   */
+  function startHalfDuplexProxy(targetPort: number): Promise<{
+    port: number;
+    earlyResponses: string[];
+    close: () => Promise<void>;
+  }> {
+    const earlyResponses: string[] = [];
+    const server = http.createServer((clientReq, clientRes) => {
+      const chunks: Buffer[] = [];
+      clientReq.on("data", (c: Buffer) => chunks.push(c));
+      clientReq.on("end", () => {
+        const body = Buffer.concat(chunks);
+        const headers: Record<string, string | string[] | undefined> = { ...clientReq.headers };
+        delete headers["transfer-encoding"];
+        headers["content-length"] = String(body.length);
+        let bodyFinished = false;
+        let stopSending = false;
+        const up = http.request(
+          { host: "127.0.0.1", port: targetPort, method: clientReq.method, path: clientReq.url, headers },
+          (upRes) => {
+            if (!bodyFinished) {
+              stopSending = true;
+              earlyResponses.push(`${clientReq.method} ${clientReq.url} status=${upRes.statusCode}`);
+            }
+            clientRes.writeHead(upRes.statusCode ?? 502, upRes.headers);
+            upRes.pipe(clientRes);
+          },
+        );
+        up.on("error", () => {
+          if (!clientRes.headersSent) clientRes.writeHead(502);
+          clientRes.end();
+        });
+        if (body.length === 0) {
+          bodyFinished = true;
+          up.end();
+          return;
+        }
+        // 分片写出大请求体，放大上游提前回响应头的竞态窗口
+        const CHUNK = 128 * 1024;
+        let offset = 0;
+        const pump = () => {
+          if (stopSending || up.destroyed) return;
+          while (offset < body.length) {
+            const slice = body.subarray(offset, Math.min(offset + CHUNK, body.length));
+            offset += slice.length;
+            const ok = up.write(slice);
+            if (!ok) {
+              up.once("drain", () => setImmediate(pump));
+              return;
+            }
+            if (offset < body.length && offset % (512 * 1024) === 0) {
+              setTimeout(pump, 5);
+              return;
+            }
+          }
+          bodyFinished = true;
+          up.end();
+        };
+        pump();
+      });
+    });
+    return new Promise((resolve) => {
+      server.listen(0, "127.0.0.1", () => {
+        const addr = server.address() as { port: number };
+        resolve({
+          port: addr.port,
+          earlyResponses,
+          close: () => new Promise<void>((r) => server.close(() => r())),
+        });
+      });
+    });
+  }
+
+  it("经半双工缓冲代理推送 6 MiB（触发 >1 MiB chunked 探针与大请求体）不会提前发响应头、正常完成并可完整拉回", async () => {
+    const { pid, mainOid } = await initProject(gw.port, owner);
+    const v = await newVersion(gw.port, pid, owner, { number: "V1", baseOid: mainOid });
+    const proxy = await startHalfDuplexProxy(gw.port);
+    try {
+      const wc = await cloneVersion(proxy.port, pid, owner, v);
+      const payload = randomBytes(6 * 1024 * 1024);
+      writeFileSync(path.join(wc, "bundle.bin"), payload);
+      await git(wc, ["add", "bundle.bin"]);
+      expect((await git(wc, ["commit", "-q", "-m", "6 MiB 大包"])).code).toBe(0);
+      const head = (await git(wc, ["rev-parse", "HEAD"])).stdout.trim();
+
+      const pushed = await pushVersion(wc, v);
+      expect(pushed.code, pushed.stderr).toBe(0);
+      expect(proxy.earlyResponses).toEqual([]);
+      expect(bareRevParse(dataDir, pid, `refs/heads/versions/${v}`)).toBe(head);
+
+      // 通过同一半双工代理重新克隆，校验 6 MiB 文件字节一致
+      const wc2 = await cloneVersion(proxy.port, pid, owner, v);
+      expect(readFileSync(path.join(wc2, "bundle.bin")).equals(payload)).toBe(true);
+    } finally {
+      await proxy.close();
+    }
+  });
+
+  it("推送超限（已知 Content-Length 与 chunked 流式超限）均准确返回 413 且不改引用", async () => {
+    const { pid, mainOid } = await initProject(gw.port, owner);
+    const v = await newVersion(gw.port, pid, owner, { number: "V1", baseOid: mainOid });
+    const prevLimit = gw.ctx.config.maxPushBytes;
+    gw.ctx.config.maxPushBytes = 64 * 1024;
+    try {
+      // 1. 已知 Content-Length 超限：预先 413 + Connection: close
+      const clRes = await new Promise<{ status: number; conn: string | undefined }>((resolve, reject) => {
+        const req = http.request(
+          {
+            host: "127.0.0.1",
+            port: gw.port,
+            method: "POST",
+            path: `/git/${pid}.git/git-receive-pack`,
+            headers: {
+              authorization: `Bearer ${owner.token}`,
+              "content-type": "application/x-git-receive-pack-request",
+              "content-length": String(128 * 1024),
+            },
+          },
+          (res) => {
+            res.resume();
+            resolve({ status: res.statusCode ?? 0, conn: res.headers.connection });
+          },
+        );
+        req.on("error", () => {});
+        req.write(Buffer.alloc(16 * 1024, 0x61));
+        setTimeout(() => req.destroy(), 2000).unref();
+      });
+      expect(clRes.status).toBe(413);
+      expect(clRes.conn).toBe("close");
+
+      // 2. chunked 流式超限：在未发 200 头前即中止并返回 413（而非先发 200 再断连）
+      const chunkedRes = await new Promise<{ status: number; conn: string | undefined }>((resolve, reject) => {
+        const req = http.request(
+          {
+            host: "127.0.0.1",
+            port: gw.port,
+            method: "POST",
+            path: `/git/${pid}.git/git-receive-pack`,
+            headers: {
+              authorization: `Bearer ${owner.token}`,
+              "content-type": "application/x-git-receive-pack-request",
+              "transfer-encoding": "chunked",
+            },
+          },
+          (res) => {
+            res.resume();
+            resolve({ status: res.statusCode ?? 0, conn: res.headers.connection });
+          },
+        );
+        req.on("error", () => {});
+        for (let i = 0; i < 6; i++) req.write(Buffer.alloc(16 * 1024, 0x62));
+        req.end();
+      });
+      expect(chunkedRes.status).toBe(413);
+      expect(chunkedRes.conn).toBe("close");
+      expect(bareRevParse(dataDir, pid, `refs/heads/versions/${v}`)).toBe(mainOid);
+    } finally {
+      gw.ctx.config.maxPushBytes = prevLimit;
+    }
+  });
+
+  it("客户端上传中途断连后干净回收子进程与隔离目录，后续推送不受影响", async () => {
+    const { pid, mainOid } = await initProject(gw.port, owner);
+    const v = await newVersion(gw.port, pid, owner, { number: "V1", baseOid: mainOid });
+
+    await new Promise<void>((resolve) => {
+      const req = http.request({
+        host: "127.0.0.1",
+        port: gw.port,
+        method: "POST",
+        path: `/git/${pid}.git/git-receive-pack`,
+        headers: {
+          authorization: `Bearer ${owner.token}`,
+          "content-type": "application/x-git-receive-pack-request",
+          "content-length": String(2 * 1024 * 1024),
+        },
+      });
+      req.on("error", () => {});
+      // 发一小段伪 pack 头部后立刻断连
+      req.write(Buffer.alloc(32 * 1024, 0x30));
+      setTimeout(() => {
+        req.destroy();
+        resolve();
+      }, 80);
+    });
+
+    await new Promise((r) => setTimeout(r, 300));
+    const objEntries = readdirSync(path.join(dataDir, `${pid}.git`, "objects"));
+    expect(objEntries.filter((n) => n.startsWith("incoming-"))).toEqual([]);
+
+    // 后续正常推送照常成功
+    const wc = await cloneVersion(gw.port, pid, owner, v);
+    const head = await commitFiles(wc, { "after-abort.txt": "ok\n" }, "恢复后推送");
+    expect((await pushVersion(wc, v)).code).toBe(0);
+    expect(bareRevParse(dataDir, pid, `refs/heads/versions/${v}`)).toBe(head);
   });
 });

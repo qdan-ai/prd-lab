@@ -8,6 +8,7 @@ import { accountsApi, type AccountProfile } from "@/lib/api-client";
 import { accountErrorMessage, personalPasswordError } from "@/lib/account-ui/feedback";
 import { afterPasswordUpdate } from "@/lib/account-ui/personal-password";
 import { accountCard, AccountField, AccountNotice } from "./form-parts";
+import { formatProfileTeamScope, UNASSIGNED_DEPT_NAME } from "./department-helpers";
 
 export function ProfileForm({ initialUser, allowEmptySharedPassword }: { initialUser: AccountProfile; allowEmptySharedPassword: boolean }) {
   const { data: user } = useSWR("/api/v1/me", accountsApi.me, { fallbackData: initialUser });
@@ -33,7 +34,37 @@ export function ProfileForm({ initialUser, allowEmptySharedPassword }: { initial
       <form onSubmit={save} className="space-y-4">
         <AccountField id="profile-name" label="姓名" value={name} onChange={(e) => setName(e.target.value)} required autoComplete="nickname" hint="1–64 个字符，不包含 @" />
         <AccountField id="profile-email" label="邮箱" type="email" value={email} onChange={(e) => setEmail(e.target.value)} autoComplete="email" required={user.email !== null} hint={user.email === null ? "老账号尚未填写邮箱，可在这里补充" : undefined} />
-        <p className="text-[12px] text-ink-500">站点角色：<span className="text-ink-700">{user.role === "admin" ? "管理员" : "编辑者"}</span>（只读）</p>
+        <div className="rounded-[var(--radius-md)] border border-ink-150 bg-ink-50 px-3.5 py-3 space-y-1.5 text-[12px] text-ink-500">
+          <p>
+            站点角色：
+            <span className="font-medium text-ink-900">
+              {user.role === "admin" ? "管理员" : "编辑者"}
+            </span>
+            （只读）
+          </p>
+          <p>
+            所属部门：
+            <span className="font-medium text-ink-900">
+              {user.department?.name ?? UNASSIGNED_DEPT_NAME}
+            </span>
+            {user.role === "admin" ? (
+              <>
+                （只读，可在{" "}
+                <Link href="/admin/users" className="underline text-ink-700 hover:text-ink-900">
+                  用户管理
+                </Link>{" "}
+                中调整）
+              </>
+            ) : (
+              "（只读，如需调整请联系管理员）"
+            )}
+          </p>
+          <p>
+            团队项目可见范围：
+            <span className="font-medium text-ink-900">{formatProfileTeamScope(user)}</span>
+            {user.role === "admin" ? "（只读）" : "（只读，由管理员设置）"}
+          </p>
+        </div>
         <AccountNotice error>{error}</AccountNotice><AccountNotice>{message}</AccountNotice>
         <Button type="submit" disabled={pending}>{pending ? "保存中…" : "保存资料"}</Button>
       </form>

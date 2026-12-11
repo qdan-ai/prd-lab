@@ -1,5 +1,15 @@
-import { and, desc, eq, isNull, sql } from "drizzle-orm";
-import { apiTokens, hashPassword, users, type DepartmentRef, type TeamViewScope, type User } from "@prd-lab/core";
+import { and, desc, eq, inArray, isNull, sql } from "drizzle-orm";
+import {
+  apiTokens,
+  departments,
+  hashPassword,
+  projects,
+  userVisibleDepartments,
+  users,
+  type DepartmentRef,
+  type TeamViewScope,
+  type User,
+} from "@prd-lab/core";
 import type { Session } from "@/lib/api/auth-guard";
 import { insertReturning } from "@/lib/db/insert-returning";
 import { AccountError } from "./account-errors";
@@ -8,6 +18,12 @@ import { accountTransaction, lockAccountUsers, requireLockedAccountSession, type
 import { verifyAccountPassword } from "./credentials";
 
 export const RESET_PASSWORD = "600109";
+
+const zhCollator = new Intl.Collator("zh-Hans-CN");
+
+function sortDepartmentRefs(refs: DepartmentRef[]): DepartmentRef[] {
+  return [...refs].sort((a, b) => zhCollator.compare(a.name, b.name) || a.id.localeCompare(b.id));
+}
 
 export function accountProfile(
   user: User,
@@ -19,7 +35,7 @@ export function accountProfile(
     createdAt: user.createdAt, passwordMode: user.passwordHash === null ? "shared" as const : "personal" as const,
     passwordChangedAt: user.passwordChangedAt,
     department,
-    teamViewScope: user.teamViewScope as TeamViewScope,
+    teamViewScope: (user.teamViewScope ?? "own_dept") as TeamViewScope,
     visibleDepartments,
   };
 }
@@ -29,6 +45,34 @@ async function actor(tx: AccountTransaction, session: Session) {
   return requireLockedAccountSession(tx, session, rows.get(session.userId));
 }
 
+/** 锁住用户后通过独立无锁查询加载部门与额外可见部门（绝不 JOIN 锁）。 */
+async function loadUserDepartmentContext(
+  tx: AccountTransaction,
+  user: Pick<User, "id" | "departmentId" | "teamViewScope">,
+): Promise<{ department: DepartmentRef | null; visibleDepartments: DepartmentRef[] }> {
+  let department: DepartmentRef | null = null;
+  if (user.departmentId) {
+    const [dept] = await tx
+      .select({ id: departments.id, name: departments.name })
+      .from(departments)
+      .where(eq(departments.id, user.departmentId))
+      .limit(1);
+    department = dept ?? null;
+  }
+
+  let visibleDepartments: DepartmentRef[] = [];
+  if (user.teamViewScope === "custom") {
+    const uvdRows = await tx
+      .select({ id: departments.id, name: departments.name })
+      .from(userVisibleDepartments)
+      .innerJoin(departments, eq(userVisibleDepartments.departmentId, departments.id))
+      .where(eq(userVisibleDepartments.userId, user.id));
+    visibleDepartments = sortDepartmentRefs(uvdRows.filter((d) => d.id !== user.departmentId));
+  }
+
+  return { department, visibleDepartments };
+}
+
 export async function registerAccount(body: unknown) {
   const input = parseRegistration(body);
   const passwordHash = await hashPassword(input.password);
@@ -36,13 +80,17 @@ export async function registerAccount(body: unknown) {
     const row: User = await insertReturning(tx, users, {
       name: input.name, email: input.email, passwordHash, role: "editor", passwordChangedAt: new Date(),
     });
-    return accountProfile(row);
+    return accountProfile(row, null, []);
   });
   return { user, password: input.password };
 }
 
 export async function getAccountProfile(session: Session) {
-  return accountTransaction(async (tx) => accountProfile(await actor(tx, session)));
+  return accountTransaction(async (tx) => {
+    const user = await actor(tx, session);
+    const { department, visibleDepartments } = await loadUserDepartmentContext(tx, user);
+    return accountProfile(user, department, visibleDepartments);
+  });
 }
 
 export async function updateAccountProfile(session: Session, body: unknown) {
@@ -50,7 +98,8 @@ export async function updateAccountProfile(session: Session, body: unknown) {
   return accountTransaction(async (tx) => {
     const user = await actor(tx, session);
     await tx.update(users).set(changes).where(eq(users.id, user.id));
-    return accountProfile({ ...user, ...changes });
+    const { department, visibleDepartments } = await loadUserDepartmentContext(tx, user);
+    return accountProfile({ ...user, ...changes }, department, visibleDepartments);
   });
 }
 
@@ -81,16 +130,63 @@ export async function listAccounts(session: Session) {
     if (user.role !== "admin") throw new AccountError("not_admin");
     const rows = await tx.select({
       id: users.id, name: users.name, email: users.email, role: users.role, createdAt: users.createdAt,
+      departmentId: users.departmentId,
       teamViewScope: users.teamViewScope,
       passwordMode: sql<"shared" | "personal">`CASE WHEN ${users.passwordHash} IS NULL THEN 'shared' ELSE 'personal' END`,
     }).from(users).where(isNull(users.archivedAt)).orderBy(desc(users.createdAt), desc(users.id));
-    return rows.map((row) => ({
+
+    if (rows.length === 0) return [];
+
+    const deptRows = await tx.select({ id: departments.id, name: departments.name }).from(departments);
+    const deptById = new Map<string, DepartmentRef>(deptRows.map((d) => [d.id, d]));
+
+    const customUserIds = rows.filter((r) => r.teamViewScope === "custom").map((r) => r.id);
+    const visibleByUser = new Map<string, DepartmentRef[]>();
+    if (customUserIds.length > 0) {
+      const uvdRows = await tx
+        .select({ userId: userVisibleDepartments.userId, departmentId: userVisibleDepartments.departmentId })
+        .from(userVisibleDepartments)
+        .where(inArray(userVisibleDepartments.userId, customUserIds));
+      for (const uvd of uvdRows) {
+        const dept = deptById.get(uvd.departmentId);
+        if (!dept) continue;
+        const list = visibleByUser.get(uvd.userId) ?? [];
+        list.push(dept);
+        visibleByUser.set(uvd.userId, list);
+      }
+    }
+
+    const projectAgg = await tx
+      .select({
+        ownerId: projects.ownerId,
+        departmentId: projects.departmentId,
+        count: sql<number>`COUNT(*)`,
+      })
+      .from(projects)
+      .where(isNull(projects.archivedAt))
+      .groupBy(projects.ownerId, projects.departmentId);
+
+    const unassignedByOwner = new Map<string, number>();
+    const assignedByOwnerDept = new Map<string, number>();
+    for (const row of projectAgg) {
+      const count = Number(row.count ?? 0);
+      if (row.departmentId === null) {
+        unassignedByOwner.set(row.ownerId, (unassignedByOwner.get(row.ownerId) ?? 0) + count);
+      } else {
+        assignedByOwnerDept.set(`${row.ownerId}:${row.departmentId}`, count);
+      }
+    }
+
+    return rows.map(({ departmentId, ...row }) => ({
       ...row,
       teamViewScope: row.teamViewScope as TeamViewScope,
-      department: null as DepartmentRef | null,
-      visibleDepartments: [] as DepartmentRef[],
-      unassignedProjectCount: 0,
-      assignedProjectCount: 0,
+      department: departmentId ? (deptById.get(departmentId) ?? null) : null,
+      visibleDepartments:
+        row.teamViewScope === "custom"
+          ? sortDepartmentRefs((visibleByUser.get(row.id) ?? []).filter((d) => d.id !== departmentId))
+          : [],
+      unassignedProjectCount: unassignedByOwner.get(row.id) ?? 0,
+      assignedProjectCount: departmentId ? (assignedByOwnerDept.get(`${row.id}:${departmentId}`) ?? 0) : 0,
     }));
   });
 }

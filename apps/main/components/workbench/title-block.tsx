@@ -4,6 +4,7 @@ import { formatRelative, greetingByHour } from "./format";
 interface Props {
   userName: string;
   totalProjects: number;
+  /** Aggregated from real contentActivityAt across upload/repo/collab projects (never empty project createdAt). */
   latestUploadAt: Date | null;
 }
 
@@ -26,8 +27,8 @@ export function WorkbenchTitleBlock({ userName, totalProjects, latestUploadAt }:
   );
 }
 
-function buildSubtitle(total: number, latestUploadAt: Date | null): string {
+export function buildSubtitle(total: number, latestActivityAt: Date | null): string {
   if (total === 0) return "今天还没有项目";
-  if (!latestUploadAt) return "准备好开始今天的工作";
-  return `最近一次上传在 ${formatRelative(latestUploadAt)}`;
+  if (!latestActivityAt) return "准备好开始今天的工作";
+  return `最近一次更新在 ${formatRelative(latestActivityAt)}`;
 }

@@ -10,7 +10,10 @@ vi.mock("swr", async (importOriginal) => ({
   ...(await importOriginal<object>()),
   default: (key: string | null) => ({ data: key ? h.swr.get(key) : undefined, error: undefined, isLoading: false, mutate: vi.fn() }),
 }));
-vi.mock("next/navigation", () => ({ useRouter: () => ({ replace: vi.fn(), push: vi.fn(), prefetch: vi.fn(), refresh: vi.fn() }) }));
+vi.mock("next/navigation", () => ({
+  useRouter: () => ({ replace: vi.fn(), push: vi.fn(), prefetch: vi.fn(), refresh: vi.fn() }),
+  usePathname: () => "/projects/p1",
+}));
 
 import { CollabProjectHeader, CollabProjectView, VersionCardFlow } from "./project-view";
 import { CollabShareView } from "./share-view";

@@ -10,13 +10,14 @@ const h = vi.hoisted(() => ({
   visibility: "team" as "team" | "private",
   currentShareId: null as string | null,
   lookupStatus: "ok" as "ok" | "not_found",
+  canRead: true,
 }));
 
 vi.mock("@prd-lab/core", async (importOriginal) => ({
   ...(await importOriginal<object>()),
   db: new Proxy({}, { get: (_t, p) => h.db.db[p] }),
   getObjectStream: async () => ({ stream: Readable.from([Buffer.from("data")]), contentLength: 4 }),
-  canReadProject: async () => false,
+  canReadProject: async () => h.canRead,
 }));
 vi.mock("@prd-lab/core/repo", async (importOriginal) => ({
   ...(await importOriginal<object>()),
@@ -57,6 +58,7 @@ beforeEach(() => {
   h.visibility = "team";
   h.currentShareId = null;
   h.lookupStatus = "ok";
+  h.canRead = true;
   h.db = fakeDb([[{ id: "v-sys" }]]);
 });
 
@@ -80,6 +82,13 @@ describe("/r/ 缓存头", () => {
 
   it("文件不存在：private, no-store", async () => {
     const res = await get(["v", KEY, "missing.png"], userToken());
+    expect(res.status).toBe(404);
+    expect(res.headers.get("Cache-Control")).toBe("private, no-store");
+  });
+
+  it("跨部门无权账户即使对 team 项目也返回 404 且 private, no-store", async () => {
+    h.canRead = false;
+    const res = await get(["v", KEY, "img", "a.png"], userToken());
     expect(res.status).toBe(404);
     expect(res.headers.get("Cache-Control")).toBe("private, no-store");
   });

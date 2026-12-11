@@ -5,13 +5,13 @@ import { NextRequest } from "next/server";
 import { issueShareToken, issueToken } from "@prd-lab/core";
 import { fakeDb, type FakeDb } from "../../../../../../packages/core/src/testing/fake-db";
 
-const h = vi.hoisted(() => ({ db: null as unknown as FakeDb }));
+const h = vi.hoisted(() => ({ db: null as unknown as FakeDb, canRead: true }));
 
 vi.mock("@prd-lab/core", async (importOriginal) => ({
   ...(await importOriginal<object>()),
   db: new Proxy({}, { get: (_t, p) => h.db.db[p] }),
   getObjectStream: async () => ({ stream: Readable.from([Buffer.from("data")]), contentLength: 4 }),
-  canReadProject: async () => false,
+  canReadProject: async () => h.canRead,
 }));
 vi.mock("@prd-lab/core/renderers", () => ({ RENDERERS: {} }));
 
@@ -32,6 +32,7 @@ function get(rel: string, token: string) {
 
 beforeEach(() => {
   process.env.HMAC_SECRET = "test-hmac-secret";
+  h.canRead = true;
 });
 
 describe("/p/ 缓存头", () => {
@@ -53,6 +54,14 @@ describe("/p/ 缓存头", () => {
   it("错误响应：private, no-store", async () => {
     h.db = fakeDb([[snapRow("team")], []]);
     const res = await get("missing.png", userToken());
+    expect(res.status).toBe(404);
+    expect(res.headers.get("Cache-Control")).toBe("private, no-store");
+  });
+
+  it("跨部门无权账户访问 team 项目快照返回 404 且 private, no-store", async () => {
+    h.canRead = false;
+    h.db = fakeDb([[snapRow("team")], [{ s3Key: "k", contentType: "image/png" }]]);
+    const res = await get("img/a.png", userToken());
     expect(res.status).toBe(404);
     expect(res.headers.get("Cache-Control")).toBe("private, no-store");
   });

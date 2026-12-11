@@ -35,13 +35,19 @@ describe("GET /api/v1/projects/:pid", () => {
 });
 
 describe("projectReadableBy", () => {
-  it("未归档，且 team 可见、或本人创建、或仓库/协同项目的在册成员；私有项目不对其他账户开放", () => {
+  it("未归档，且当前活跃用户为创建者、仓库/协同在册成员，或对 team 项目具备管理员/全站/同部门/额外授权部门可见权", () => {
     const q = render(projectReadableBy("u1"));
     expect(q.sql.replace(/\s+/g, " ")).toBe(
-      "(`projects`.`archived_at` is null and (`projects`.`visibility` = ? or `projects`.`owner_id` = ? or " +
-        "(`projects`.`kind` in (?, ?) and EXISTS (SELECT 1 FROM `project_members` WHERE `project_members`.`project_id` = `projects`.`id` " +
-        "AND `project_members`.`user_id` = ? AND `project_members`.`removed_at` IS NULL))))",
+      "(`projects`.`archived_at` is null and EXISTS ( SELECT 1 FROM `users` AS _pa_viewer " +
+        "WHERE _pa_viewer.id = ? AND _pa_viewer.archived_at IS NULL AND ( `projects`.`owner_id` = ? OR " +
+        "( `projects`.`kind` IN ('repo', 'collab') AND EXISTS ( SELECT 1 FROM `project_members` AS _pa_pm " +
+        "WHERE _pa_pm.project_id = `projects`.`id` AND _pa_pm.user_id = ? AND _pa_pm.removed_at IS NULL ) ) OR " +
+        "( `projects`.`visibility` = 'team' AND ( _pa_viewer.role = 'admin' OR _pa_viewer.team_view_scope = 'all' OR " +
+        "( _pa_viewer.department_id IS NOT NULL AND _pa_viewer.department_id = `projects`.`department_id` ) OR " +
+        "( _pa_viewer.team_view_scope = 'custom' AND `projects`.`department_id` IS NOT NULL AND EXISTS ( " +
+        "SELECT 1 FROM `user_visible_departments` AS _pa_uvd WHERE _pa_uvd.user_id = _pa_viewer.id " +
+        "AND _pa_uvd.department_id = `projects`.`department_id` ) ) ) ) ) ))",
     );
-    expect(q.params).toEqual(["team", "u1", "repo", "collab", "u1"]);
+    expect(q.params).toEqual(["u1", "u1", "u1"]);
   });
 });

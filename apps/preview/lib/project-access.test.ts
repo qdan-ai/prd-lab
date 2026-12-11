@@ -37,8 +37,18 @@ describe("privatePreviewDenial", () => {
     expect(await privatePreviewDenial(privateProject, { kind: "user", sub: "owner" }, true)).toBeNull();
   });
 
-  it("团队可见项目：一律放行", async () => {
-    expect(await privatePreviewDenial({ id: "p1", visibility: "team" }, { kind: "user", sub: "anyone" }, true)).toBeNull();
+  it("团队可见项目：账户令牌仍须经 canReadProject 核验部门/可见范围（无权 404，有权放行）", async () => {
+    const denied = await privatePreviewDenial({ id: "p1", visibility: "team" }, { kind: "user", sub: "outsider" }, true);
+    expect(denied?.status).toBe(404);
+    expect(h.canReadProject).toHaveBeenCalledWith("p1", "outsider");
+
+    h.canReadProject.mockResolvedValueOnce(true);
+    expect(await privatePreviewDenial({ id: "p1", visibility: "team" }, { kind: "user", sub: "teammate" }, true)).toBeNull();
+  });
+
+  it("团队可见项目：访客令牌独立放行，不受部门限制", async () => {
+    expect(await privatePreviewDenial({ id: "p1", visibility: "team" }, { kind: "share", sub: "share-1:1" }, true)).toBeNull();
+    expect(h.canReadProject).not.toHaveBeenCalled();
   });
 });
 

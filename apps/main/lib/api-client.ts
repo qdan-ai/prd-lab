@@ -464,15 +464,36 @@ export type SwitcherProject = {
 };
 
 // ---- Account UI: safe fields only; credential/session versions never enter client state. ----
+export type TeamViewScope = "own_dept" | "custom" | "all";
+export type DepartmentRef = { id: string; name: string };
+export type DepartmentItem = {
+  id: string;
+  name: string;
+  memberCount: number;
+  projectCount: number;
+  archivedMemberCount: number;
+  archivedProjectCount: number;
+};
 export type AccountUser = {
   id: string; name: string; email: string | null; role: "admin" | "editor";
   createdAt: string; passwordMode: "shared" | "personal";
+  department: DepartmentRef | null;
+  teamViewScope: TeamViewScope;
+  visibleDepartments: DepartmentRef[];
+};
+export type AdminAccountUser = AccountUser & {
+  unassignedProjectCount: number;
+  assignedProjectCount: number;
 };
 export type AccountProfile = AccountUser & { passwordChangedAt: string | null; authVia?: "session" | "api_token" };
 export type AccountReauthentication = { authenticated: boolean; reauthRequired: boolean; reauthError?: { status: number; error_code: string; details?: Record<string, unknown> } };
 export type RegistrationInput = { name: string; email: string; password: string; confirmPassword: string };
 export type PasswordChangeInput = { currentPassword: string; newPassword: string; confirmPassword: string };
 export type PasswordResetResult = { user: Pick<AccountUser, "id" | "name" | "email">; password: string; apiTokensRevoked: boolean };
+export type SetUserDepartmentResult = { user: AdminAccountUser; migratedProjectCount: number };
+export type SetUserTeamScopeResult = { user: AdminAccountUser };
+
+const DEPARTMENT_MUTATION_KEYS = ["/api/v1/admin/users", "/api/v1/admin/departments", "/api/v1/me"];
 
 export const accountsApi = {
   me: () => apiFetch<AccountProfile>("/api/v1/me", {}, { silent: true }),
@@ -489,10 +510,43 @@ export const accountsApi = {
     if (!result.reauthRequired) mutateKeys(["/api/v1/me"]);
     return result;
   },
-  users: () => apiFetch<{ users: AccountUser[] }>("/api/v1/admin/users", {}, { silent: true }),
+  users: () => apiFetch<{ users: AdminAccountUser[] }>("/api/v1/admin/users", {}, { silent: true }),
   resetPassword: async (id: string, revokeApiTokens: boolean) => {
     const result = await apiFetch<PasswordResetResult>(`/api/v1/admin/users/${encodeURIComponent(id)}/reset-password`, { method: "POST", body: JSON.stringify({ revokeApiTokens }) }, { silent: true });
     mutateKeys(["/api/v1/admin/users"]);
+    return result;
+  },
+  departments: () => apiFetch<{ departments: DepartmentItem[] }>("/api/v1/admin/departments", {}, { silent: true }),
+  createDepartment: async (name: string) => {
+    const result = await apiFetch<{ department: DepartmentItem }>("/api/v1/admin/departments", { method: "POST", body: JSON.stringify({ name }) }, { silent: true });
+    mutateKeys(DEPARTMENT_MUTATION_KEYS);
+    return result;
+  },
+  renameDepartment: async (id: string, name: string) => {
+    const result = await apiFetch<{ department: DepartmentItem }>(`/api/v1/admin/departments/${encodeURIComponent(id)}`, { method: "PATCH", body: JSON.stringify({ name }) }, { silent: true });
+    mutateKeys(DEPARTMENT_MUTATION_KEYS);
+    return result;
+  },
+  deleteDepartment: async (id: string) => {
+    await apiFetch<void>(`/api/v1/admin/departments/${encodeURIComponent(id)}`, { method: "DELETE" }, { silent: true });
+    mutateKeys(DEPARTMENT_MUTATION_KEYS);
+  },
+  setUserDepartment: async (uid: string, body: { departmentId: string | null; migrateUnassignedProjects?: boolean }) => {
+    const result = await apiFetch<SetUserDepartmentResult>(
+      `/api/v1/admin/users/${encodeURIComponent(uid)}/department`,
+      { method: "PATCH", body: JSON.stringify(body) },
+      { silent: true },
+    );
+    mutateKeys(DEPARTMENT_MUTATION_KEYS);
+    return result;
+  },
+  setUserTeamScope: async (uid: string, body: { scope: TeamViewScope; departmentIds?: string[] }) => {
+    const result = await apiFetch<SetUserTeamScopeResult>(
+      `/api/v1/admin/users/${encodeURIComponent(uid)}/team-scope`,
+      { method: "PATCH", body: JSON.stringify(body) },
+      { silent: true },
+    );
+    mutateKeys(DEPARTMENT_MUTATION_KEYS);
     return result;
   },
 };

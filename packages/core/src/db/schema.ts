@@ -63,24 +63,68 @@ const uuidPk = () =>
 const datetimeFsp = (name: string) => datetime(name, { fsp: 3, mode: "date" });
 const nowDefault = () => sql`CURRENT_TIMESTAMP(3)`;
 
-// ---- users ----
-export const users = mysqlTable("users", {
+// ---- departments（迁移 0012：扁平部门字典）----
+export const departments = mysqlTable("departments", {
   id: uuidPk(),
-  name: varchar("name", { length: 255 }).notNull().unique(),
-  email: varchar("email", { length: 255 }).unique(),
-  passwordHash: varchar("password_hash", { length: 255 }),
-  role: mysqlEnum("role", ["admin", "editor"]).notNull().default("editor"),
-  passwordChangedAt: datetimeFsp("password_changed_at"),
-  credentialVersion: int("credential_version").notNull().default(0),
-  failedLoginCount: int("failed_login_count").notNull().default(0),
-  loginFailureWindowStartedAt: datetimeFsp("login_failure_window_started_at"),
-  loginLockedUntil: datetimeFsp("login_locked_until"),
+  name: varchar("name", { length: 64 }).notNull().unique(),
   createdAt: datetimeFsp("created_at").notNull().default(nowDefault()),
-  archivedAt: datetimeFsp("archived_at"),
+  updatedAt: datetimeFsp("updated_at").notNull().default(nowDefault()),
 });
+
+export type Department = typeof departments.$inferSelect;
+export type NewDepartment = typeof departments.$inferInsert;
+
+// ---- users ----
+export const users = mysqlTable(
+  "users",
+  {
+    id: uuidPk(),
+    name: varchar("name", { length: 255 }).notNull().unique(),
+    email: varchar("email", { length: 255 }).unique(),
+    passwordHash: varchar("password_hash", { length: 255 }),
+    role: mysqlEnum("role", ["admin", "editor"]).notNull().default("editor"),
+    // 所属部门：NULL = 「未归属」；ON DELETE RESTRICT 防误删仍有成员的部门
+    departmentId: varchar("department_id", { length: 36 }).references(() => departments.id, {
+      onDelete: "restrict",
+    }),
+    // 团队项目可见范围（与站点 admin 解耦）：own_dept 仅本部门 / custom 本部门+额外部门 / all 全站含未归属
+    teamViewScope: mysqlEnum("team_view_scope", ["own_dept", "custom", "all"])
+      .notNull()
+      .default("own_dept"),
+    passwordChangedAt: datetimeFsp("password_changed_at"),
+    credentialVersion: int("credential_version").notNull().default(0),
+    failedLoginCount: int("failed_login_count").notNull().default(0),
+    loginFailureWindowStartedAt: datetimeFsp("login_failure_window_started_at"),
+    loginLockedUntil: datetimeFsp("login_locked_until"),
+    createdAt: datetimeFsp("created_at").notNull().default(nowDefault()),
+    archivedAt: datetimeFsp("archived_at"),
+  },
+  (t) => [index("users_department_idx").on(t.departmentId)],
+);
 
 export type User = typeof users.$inferSelect;
 export type NewUser = typeof users.$inferInsert;
+
+// ---- user_visible_departments（仅 team_view_scope='custom' 时的额外可见部门；严禁包含本人当前 department_id）----
+export const userVisibleDepartments = mysqlTable(
+  "user_visible_departments",
+  {
+    userId: varchar("user_id", { length: 36 })
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    departmentId: varchar("department_id", { length: 36 })
+      .notNull()
+      .references(() => departments.id, { onDelete: "cascade" }),
+    createdAt: datetimeFsp("created_at").notNull().default(nowDefault()),
+  },
+  (t) => [
+    primaryKey({ columns: [t.userId, t.departmentId] }),
+    index("user_visible_departments_dept_idx").on(t.departmentId),
+  ],
+);
+
+export type UserVisibleDepartment = typeof userVisibleDepartments.$inferSelect;
+export type NewUserVisibleDepartment = typeof userVisibleDepartments.$inferInsert;
 
 // ---- projects ----
 export const projects = mysqlTable(
@@ -95,6 +139,10 @@ export const projects = mysqlTable(
     // upload = 普通项目（zip 上传 / prd push）；repo = G-canvas 仓库项目（仓库式推送，见 repo_state）；
     // collab = 协同项目（原生 Git + 版本审核，见 collab_*，设计 ai/specs/2026-11-29-collab-project-design.md）
     kind: mysqlEnum("kind", ["upload", "repo", "collab"]).notNull().default("upload"),
+    // 项目所属部门（P3：新建时固化创建者当前部门；员工转岗后历史项目留在原部门；NULL = 未归属）
+    departmentId: varchar("department_id", { length: 36 }).references(() => departments.id, {
+      onDelete: "restrict",
+    }),
     createdAt: datetimeFsp("created_at").notNull().default(nowDefault()),
     archivedAt: datetimeFsp("archived_at"),
     // 生成列：archived_at IS NULL 时等于 name，否则 NULL；NULL 不参与 UNIQUE → 等价 partial unique
@@ -102,7 +150,10 @@ export const projects = mysqlTable(
       sql`(CASE WHEN \`archived_at\` IS NULL THEN \`name\` END)`,
     ),
   },
-  (t) => [uniqueIndex("projects_owner_name_active_unique").on(t.ownerId, t.nameActive)],
+  (t) => [
+    uniqueIndex("projects_owner_name_active_unique").on(t.ownerId, t.nameActive),
+    index("projects_department_idx").on(t.departmentId),
+  ],
 );
 
 export type Project = typeof projects.$inferSelect;

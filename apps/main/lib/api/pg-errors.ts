@@ -14,6 +14,7 @@
 
 // 取值切换到 mysql2 errno；常量名保留 PG_* 仅为 legacy import 兼容
 export const PG_UNIQUE_VIOLATION = 1062; // ER_DUP_ENTRY
+export const PG_FOREIGN_KEY_REFERENCED = 1451; // ER_ROW_IS_REFERENCED_2 (delete/update 父表行仍被子表外键引用)
 export const PG_FOREIGN_KEY_VIOLATION = 1452; // ER_NO_REFERENCED_ROW_2 (insert/update 时父表无记录)
 export const PG_LOCK_NOT_AVAILABLE = 1205; // ER_LOCK_WAIT_TIMEOUT
 export const PG_DEADLOCK = 1213; // ER_LOCK_DEADLOCK
@@ -36,4 +37,19 @@ export function isPgError(e: unknown, code: number | string): boolean {
     cur = typeof cur === "object" && cur !== null ? (cur as { cause?: unknown }).cause : undefined;
   }
   return false;
+}
+
+/** 沿 `.cause` 链（最多 6 层）提取 mysql2 的 sqlMessage / message，用于精准识别唯一键或外键约束名。 */
+export function extractSqlMessage(e: unknown): string {
+  const parts: string[] = [];
+  let cur: unknown = e;
+  for (let i = 0; i < 6 && cur != null; i++) {
+    if (typeof cur === "object" && cur !== null) {
+      const obj = cur as { sqlMessage?: unknown; message?: unknown };
+      if (typeof obj.sqlMessage === "string" && obj.sqlMessage) parts.push(obj.sqlMessage);
+      if (typeof obj.message === "string" && obj.message) parts.push(obj.message);
+    }
+    cur = typeof cur === "object" && cur !== null ? (cur as { cause?: unknown }).cause : undefined;
+  }
+  return parts.join(" ");
 }

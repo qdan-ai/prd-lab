@@ -5,11 +5,11 @@ import useSWR from "swr";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { useModalStack } from "@/components/modal-stack";
-import { accountsApi, type AccountUser, type PasswordResetResult } from "@/lib/api-client";
+import { accountsApi, type AccountUser, type AdminAccountUser, type PasswordResetResult } from "@/lib/api-client";
 import { accountErrorMessage } from "@/lib/account-ui/feedback";
 import { accountCard, AccountNotice } from "./form-parts";
 
-export function UsersTable({ initialUsers, currentUserId }: { initialUsers: AccountUser[]; currentUserId: string }) {
+export function UsersTable({ initialUsers, currentUserId }: { initialUsers: AdminAccountUser[]; currentUserId: string }) {
   const { data, error } = useSWR("/api/v1/admin/users", accountsApi.users, { fallbackData: { users: initialUsers }, shouldRetryOnError: false });
   const [target, setTarget] = useState<AccountUser | null>(null);
   const trigger = useRef<HTMLButtonElement | null>(null);

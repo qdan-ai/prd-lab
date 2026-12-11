@@ -1,5 +1,5 @@
 import { and, desc, eq, isNull, sql } from "drizzle-orm";
-import { apiTokens, hashPassword, users, type User } from "@prd-lab/core";
+import { apiTokens, hashPassword, users, type DepartmentRef, type TeamViewScope, type User } from "@prd-lab/core";
 import type { Session } from "@/lib/api/auth-guard";
 import { insertReturning } from "@/lib/db/insert-returning";
 import { AccountError } from "./account-errors";
@@ -9,11 +9,18 @@ import { verifyAccountPassword } from "./credentials";
 
 export const RESET_PASSWORD = "600109";
 
-export function accountProfile(user: User) {
+export function accountProfile(
+  user: User,
+  department: DepartmentRef | null = null,
+  visibleDepartments: DepartmentRef[] = [],
+) {
   return {
     id: user.id, name: user.name, email: user.email, role: user.role,
     createdAt: user.createdAt, passwordMode: user.passwordHash === null ? "shared" as const : "personal" as const,
     passwordChangedAt: user.passwordChangedAt,
+    department,
+    teamViewScope: user.teamViewScope as TeamViewScope,
+    visibleDepartments,
   };
 }
 
@@ -72,10 +79,19 @@ export async function listAccounts(session: Session) {
   return accountTransaction(async (tx) => {
     const user = await actor(tx, session);
     if (user.role !== "admin") throw new AccountError("not_admin");
-    return tx.select({
+    const rows = await tx.select({
       id: users.id, name: users.name, email: users.email, role: users.role, createdAt: users.createdAt,
+      teamViewScope: users.teamViewScope,
       passwordMode: sql<"shared" | "personal">`CASE WHEN ${users.passwordHash} IS NULL THEN 'shared' ELSE 'personal' END`,
     }).from(users).where(isNull(users.archivedAt)).orderBy(desc(users.createdAt), desc(users.id));
+    return rows.map((row) => ({
+      ...row,
+      teamViewScope: row.teamViewScope as TeamViewScope,
+      department: null as DepartmentRef | null,
+      visibleDepartments: [] as DepartmentRef[],
+      unassignedProjectCount: 0,
+      assignedProjectCount: 0,
+    }));
   });
 }
 

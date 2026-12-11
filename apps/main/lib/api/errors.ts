@@ -20,6 +20,12 @@ export const errorCodes = {
   login_locked: { status: 429 },
   personal_password_required: { status: 403 }, // 还在用团队共享密码的账户不能签发 API Token
   authentication_unavailable: { status: 503 },
+  // ---- 部门与团队可见范围 ----
+  department_not_found: { status: 404 },
+  department_name_taken: { status: 409 },
+  department_has_members: { status: 409 },
+  department_has_projects: { status: 409 },
+  user_already_assigned: { status: 409 },
   // ---- S5 分享链接 ----
   share_already_exists: { status: 409 }, // 同 version 已存在 active share_link
   share_not_found: { status: 404 }, // share_id 不存在 / 已撤销

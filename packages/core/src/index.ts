@@ -82,5 +82,11 @@ export {
 // clean clone 上未 build 时触发 ENOENT)
 
 export { projectReadableBy, canReadProject } from "./project-access";
+export {
+  INITIAL_DEPARTMENTS,
+  RESERVED_DEPARTMENT_NAME,
+  type DepartmentRef,
+  type TeamViewScope,
+} from "./departments";
 export * from "./collab";
 export * from "./hmac-token/collab";

@@ -1,10 +1,10 @@
-import { projectReadableBy, notTeamVersion, isCollabEnabled } from "@prd-lab/core";
+import { db, isCollabEnabled, notTeamVersion, projectReadableBy, projects, users, versions } from "@prd-lab/core";
 import { and, desc, eq, isNull } from "drizzle-orm";
 import { notFound, redirect } from "next/navigation";
-import { db, projects, versions } from "@prd-lab/core";
 import { asRepoProject, findProjectForRepo, getRepoPushState, getTeamAccess } from "@prd-lab/core/repo";
 import { auth, signOut } from "@/auth";
 import { canEditProject, canChangeProjectVisibility, canManageSharesWith } from "@/lib/api/owner-check";
+import { AccountUnavailable } from "@/components/account/account-page";
 import { ProjectsHeader } from "@/components/layout/projects-header";
 import { ProjectEmptyState } from "@/components/project-empty-state";
 import { CommandSwitcher } from "@/components/command-switcher";
@@ -19,7 +19,7 @@ type Params = Promise<{ pid: string }>;
  * 项目落地页 SSR（S17）：
  *   ① 未登入 → redirect /login
  *   ② 项目不存在 / 已归档 → 404
- *   ③ 私有项目对非创建者/有效成员 → 404（防探测）
+ *   ③ 私有或部门范围外项目对非创建者/有效成员 → 404（防探测）
  *   ③' 协同项目：功能开关关闭 → 404；打开 → 渲染协同项目页（版本卡片流，数据来自 /api/collab/v1）
  *   ④ G-canvas 仓库项目 → 渲染仓库项目页（推送情况、访客链接、在查看器中打开；版本只读）
  *   ⑤ 有 ≥1 活跃方案 → redirect 到最新方案的版本页
@@ -28,6 +28,10 @@ type Params = Promise<{ pid: string }>;
 export default async function ProjectLandingPage({ params }: { params: Params }) {
   const session = await auth();
   const { pid } = await params;
+
+  if (session?.error === "authentication_unavailable") {
+    return <AccountUnavailable path={`/projects/${pid}`} />;
+  }
 
   if (!session?.user?.id) {
     redirect(`/login?callbackUrl=/projects/${pid}`);
@@ -41,10 +45,31 @@ export default async function ProjectLandingPage({ params }: { params: Params })
   const project = rows[0];
   if (!project) notFound();
 
+  // Always check current DB role & active state instead of trusting 60s JWT cache.
+  const [viewer] = await db
+    .select({
+      name: users.name,
+      role: users.role,
+      archivedAt: users.archivedAt,
+      departmentId: users.departmentId,
+    })
+    .from(users)
+    .where(eq(users.id, session.user.id))
+    .limit(1);
+  if (!viewer || viewer.archivedAt !== null) notFound();
+
+  const isAdmin = viewer.role === "admin" && viewer.archivedAt === null;
+  const userName = viewer.name ?? session.user.name ?? "未命名";
+
   // Existing UI canManage means creator-only; download/visibility controls are separate capabilities.
   const canManage = canEditProject(
     { ownerId: project.ownerId },
     { userId: session.user.id },
+  );
+  const canChangeVisibility = canChangeProjectVisibility(
+    project,
+    { userId: session.user.id, isAdmin },
+    project.visibility === "team" ? "private" : "team",
   );
 
   // 协同项目（设计 D13）：功能开关关闭时一律 404，旧的方案页逻辑不碰协同项目
@@ -55,14 +80,23 @@ export default async function ProjectLandingPage({ params }: { params: Params })
         project={project}
         userId={session.user.id}
         canDelete={canManage}
-        canChangeVisibility={canChangeProjectVisibility(project, { userId: session.user.id, isAdmin: session.user.role === "admin" }, project.visibility === "team" ? "private" : "team")}
-        userName={session.user.name ?? "未命名"}
+        canChangeVisibility={canChangeVisibility}
+        userName={userName}
+        userDepartmentId={viewer.departmentId}
       />
     );
   }
 
   if (project.kind === "repo") {
-    return <RepoProjectPage project={project} canManage={canManage} canChangeVisibility={canChangeProjectVisibility(project, { userId: session.user.id, isAdmin: session.user.role === "admin" }, project.visibility === "team" ? "private" : "team")} userName={session.user.name ?? "未命名"} />;
+    return (
+      <RepoProjectPage
+        project={project}
+        canManage={canManage}
+        canChangeVisibility={canChangeVisibility}
+        userName={userName}
+        userDepartmentId={viewer.departmentId}
+      />
+    );
   }
 
   const latest = await db
@@ -78,7 +112,7 @@ export default async function ProjectLandingPage({ params }: { params: Params })
   return (
     <div className="min-h-screen flex flex-col bg-white">
       <ProjectsHeader
-        userName={session.user.name ?? "未命名"}
+        userName={userName}
         logoutAction={async () => {
           "use server";
           await signOut({ redirectTo: "/login" });
@@ -88,7 +122,7 @@ export default async function ProjectLandingPage({ params }: { params: Params })
         <ProjectEmptyState projectId={pid} projectName={project.name} ownedByMe={canManage} />
       </main>
       <CommandSwitcher />
-      <CreateDialog collabEnabled={isCollabEnabled()} />
+      <CreateDialog collabEnabled={isCollabEnabled()} userDepartmentId={viewer.departmentId} />
       <GlobalHotkeys />
     </div>
   );
@@ -99,11 +133,13 @@ async function RepoProjectPage({
   canManage,
   canChangeVisibility,
   userName,
+  userDepartmentId,
 }: {
   project: typeof projects.$inferSelect;
   canManage: boolean;
   canChangeVisibility: boolean;
   userName: string;
+  userDepartmentId: string | null;
 }) {
   const row = await findProjectForRepo(project.id);
   if (!row) notFound();
@@ -147,7 +183,7 @@ async function RepoProjectPage({
         draft={push.draft ? { pushedAt: push.draft.pushedAt } : null}
       />
       <CommandSwitcher />
-      <CreateDialog collabEnabled={isCollabEnabled()} />
+      <CreateDialog collabEnabled={isCollabEnabled()} userDepartmentId={userDepartmentId} />
       <GlobalHotkeys />
     </div>
   );
@@ -159,12 +195,14 @@ async function CollabProjectPage({
   canDelete,
   canChangeVisibility,
   userName,
+  userDepartmentId,
 }: {
   project: typeof projects.$inferSelect;
   userId: string;
   canDelete: boolean;
   canChangeVisibility: boolean;
   userName: string;
+  userDepartmentId: string | null;
 }) {
   // 系统方案（界面不显示）：项目级分享挂在它上面
   const system = await db
@@ -191,7 +229,7 @@ async function CollabProjectPage({
         canChangeVisibility={canChangeVisibility}
       />
       <CommandSwitcher />
-      <CreateDialog collabEnabled />
+      <CreateDialog collabEnabled userDepartmentId={userDepartmentId} />
       <GlobalHotkeys />
     </div>
   );

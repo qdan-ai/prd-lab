@@ -1,7 +1,7 @@
 "use client";
 
 import useSWR from "swr";
-import { accountsApi } from "@/lib/api-client";
+import { accountsApi, type AccountProfile } from "@/lib/api-client";
 import { useRouter } from "next/navigation";
 import { KeyRound, LogOut, User, Users } from "lucide-react";
 import {
@@ -18,6 +18,23 @@ interface UserMenuProps {
   onLogout: () => void;
 }
 
+export function formatUserScopeNote(
+  me: Pick<AccountProfile, "role" | "teamViewScope" | "department" | "visibleDepartments">,
+): string | null {
+  if (me.role === "admin" || me.teamViewScope === "all") {
+    return "可见全部部门";
+  }
+  if (me.teamViewScope === "custom") {
+    const ids = new Set<string>();
+    if (me.department?.id) ids.add(me.department.id);
+    for (const d of me.visibleDepartments) ids.add(d.id);
+    if (ids.size > 0) {
+      return `可见 ${ids.size} 个部门`;
+    }
+  }
+  return null;
+}
+
 /**
  * 用户头像下拉菜单（首字母 avatar）
  */
@@ -26,6 +43,12 @@ export function UserMenu({ userName: fallbackName, onLogout }: UserMenuProps) {
   const userName = me?.name ?? fallbackName;
   const initial = userName.trim().charAt(0).toUpperCase() || "?";
   const router = useRouter();
+
+  const hasProfileMeta = Boolean(me && !error);
+  const deptLabel = me?.department?.name ?? "未归属";
+  const isUnassigned = hasProfileMeta && me!.department === null;
+  const scopeNote = hasProfileMeta ? formatUserScopeNote(me!) : null;
+
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
@@ -47,10 +70,34 @@ export function UserMenu({ userName: fallbackName, onLogout }: UserMenuProps) {
           </span>
         </button>
       </DropdownMenuTrigger>
-      <DropdownMenuContent align="end" className="min-w-[180px]">
+      <DropdownMenuContent align="end" className="min-w-[208px] max-w-[260px]">
         <div className="px-2 py-1.5 select-none">
           <div className="text-[11px] text-ink-500">已登入</div>
           <div className="text-[13px] font-medium text-ink-900 truncate">{userName}</div>
+          {hasProfileMeta ? (
+            <div className="mt-1.5 flex items-center gap-1.5 flex-wrap" data-testid="user-menu-dept-meta">
+              <span
+                className={cn(
+                  "inline-flex items-center text-[10.5px] leading-4 px-1.5 py-0.5 rounded-[var(--radius-sm)] border max-w-[160px] truncate",
+                  isUnassigned
+                    ? "bg-amber-50 text-amber-700 border-amber-200"
+                    : "bg-ink-100 text-ink-700 border-ink-200",
+                )}
+                title={deptLabel}
+                data-testid="user-menu-department-badge"
+              >
+                {deptLabel}
+              </span>
+              {scopeNote ? (
+                <span
+                  className="text-[10.5px] text-[color:var(--color-accent)] truncate"
+                  data-testid="user-menu-scope-note"
+                >
+                  {scopeNote}
+                </span>
+              ) : null}
+            </div>
+          ) : null}
         </div>
         <DropdownMenuSeparator />
         <DropdownMenuItem onSelect={() => router.push("/settings/profile")} className="gap-2">

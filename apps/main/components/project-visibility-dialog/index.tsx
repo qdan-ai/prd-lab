@@ -1,7 +1,7 @@
 "use client";
 
 import { useRef, useState } from "react";
-import { useRouter } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
@@ -15,6 +15,19 @@ export interface VisibilityTarget {
   ownedByMe: boolean;
 }
 
+/**
+ * Only redirect back to `/projects` when a non-owner changes `team -> private`
+ * while currently viewing the target project's own route.
+ */
+export function shouldRedirectAfterVisibilityChange(
+  pathname: string | null | undefined,
+  target: Pick<VisibilityTarget, "id" | "ownedByMe" | "visibility">,
+): boolean {
+  if (!pathname || target.ownedByMe || target.visibility !== "team") return false;
+  const base = `/projects/${target.id}`;
+  return pathname === base || pathname.startsWith(`${base}/`);
+}
+
 /** All entry points share the same confirmation and visibility-only PATCH. */
 export function ProjectVisibilityDialog({ target, onClose, onChanged }: {
   target: VisibilityTarget | null;
@@ -22,11 +35,14 @@ export function ProjectVisibilityDialog({ target, onClose, onChanged }: {
   onChanged?: () => void;
 }) {
   const router = useRouter();
+  const pathname = usePathname();
   const inFlight = useRef(false);
   const cancelRef = useRef<HTMLButtonElement>(null);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState(false);
   const makePrivate = target?.visibility === "team";
+  const willRedirect = target ? shouldRedirectAfterVisibilityChange(pathname, target) : false;
+
   const close = () => {
     if (inFlight.current) return;
     setError(false);
@@ -44,9 +60,9 @@ export function ProjectVisibilityDialog({ target, onClose, onChanged }: {
       toast.success(makePrivate ? "已改为私有" : "已改为团队可见");
       onClose();
       onChanged?.();
-      // Non-owners always return to the workbench, including legitimate members.
-      // This avoids guessing membership from the site-admin capability.
-      if (!target.ownedByMe) router.replace("/projects");
+      if (shouldRedirectAfterVisibilityChange(pathname, target)) {
+        router.replace("/projects");
+      }
       router.refresh();
     } catch {
       setError(true);
@@ -70,9 +86,15 @@ export function ProjectVisibilityDialog({ target, onClose, onChanged }: {
           <DialogDescription>
             {makePrivate
               ? "改为私有后，站内只有创建者和协作成员能看到这个项目。已发出的访客链接不受影响，拿到链接的人仍可查看；如需停止外部访问，请撤销访客链接。"
-              : "改为团队可见后，所有登录用户都能在站内查看这个项目。已发出的访客链接不受影响。"}
+              : "改为团队可见后，同部门同事及拥有该项目部门查看权限的负责人/管理员都能在站内查看这个项目。已发出的访客链接不受影响。"}
           </DialogDescription>
-          {target && !target.ownedByMe ? <p className="text-xs text-ink-500 mt-3">操作后返回工作台；若你是有效协作成员，可从工作台重新进入。</p> : null}
+          {target && !target.ownedByMe && makePrivate ? (
+            <p className="text-xs text-ink-500 mt-3">
+              {willRedirect
+                ? "操作后将返回工作台；若你是有效协作成员，可从工作台重新进入。"
+                : "操作后将留在当前页并刷新项目列表。"}
+            </p>
+          ) : null}
           {error ? <p role="alert" className="text-sm text-red-600 mt-3">未能更改可见性，请重试或取消。</p> : null}
         </div>
         <div className="flex justify-end gap-2 px-6 py-4 bg-ink-50/40 rounded-b-[var(--radius-lg)]">

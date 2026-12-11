@@ -2,12 +2,13 @@
 
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
+import useSWR from "swr";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { useModalStack } from "@/components/modal-stack";
-import { collabApi, projectsApi, versionsApi } from "@/lib/api-client";
+import { accountsApi, collabApi, projectsApi, versionsApi } from "@/lib/api-client";
 import { collabErrorText, createdProjectNotice } from "@/components/collab/view-model";
 import { useCreateDialogStore } from "./use-create-dialog-store";
 
@@ -18,7 +19,13 @@ import { useCreateDialogStore } from "./use-create-dialog-store";
  * 全局挂一份即可（订阅 useCreateDialogStore）。
  * collabEnabled（服务端组件按功能开关传入）：新建项目时多一个「项目类型：普通 / 协同」选项；关闭时与原来完全一样。
  */
-export function CreateDialog({ collabEnabled = false }: { collabEnabled?: boolean } = {}) {
+export function CreateDialog({
+  collabEnabled = false,
+  userDepartmentId,
+}: {
+  collabEnabled?: boolean;
+  userDepartmentId?: string | null;
+}) {
   const mode = useCreateDialogStore((s) => s.mode);
   const projectId = useCreateDialogStore((s) => s.projectId);
   const projectName = useCreateDialogStore((s) => s.projectName);
@@ -26,6 +33,15 @@ export function CreateDialog({ collabEnabled = false }: { collabEnabled?: boolea
 
   const router = useRouter();
   const open = mode !== "none";
+  const isProject = mode === "project";
+
+  const { data: me } = useSWR(
+    open && isProject ? "/api/v1/me" : null,
+    accountsApi.me,
+    { shouldRetryOnError: false },
+  );
+  const isUnassigned =
+    me !== undefined ? me.department === null : userDepartmentId === null;
 
   const [name, setName] = useState("");
   const [visibility, setVisibility] = useState<"private" | "team">("team");
@@ -91,8 +107,6 @@ export function CreateDialog({ collabEnabled = false }: { collabEnabled?: boolea
     }
   }
 
-  const isProject = mode === "project";
-
   return (
     <Dialog open={open} onOpenChange={(o) => !o && close()}>
       <DialogContent
@@ -154,10 +168,10 @@ export function CreateDialog({ collabEnabled = false }: { collabEnabled?: boolea
           {isProject ? (
             <fieldset>
               <legend className="text-[12px] text-ink-700 font-medium mb-1.5">可见性</legend>
-              <div className="flex gap-4 text-sm">
+              <div className="flex flex-col sm:flex-row sm:flex-wrap gap-2 sm:gap-4 text-sm">
                 {[
                   { v: "private", label: "私有（仅我）" },
-                  { v: "team", label: "团队（所有人可见）" },
+                  { v: "team", label: "团队（同部门及管理员/授权负责人可见）" },
                 ].map((opt) => (
                   <label key={opt.v} className="flex items-center gap-1.5 cursor-pointer">
                     <input
@@ -171,6 +185,14 @@ export function CreateDialog({ collabEnabled = false }: { collabEnabled?: boolea
                   </label>
                 ))}
               </div>
+              {visibility === "team" && isUnassigned ? (
+                <p
+                  className="mt-2.5 px-3 py-2 rounded-[var(--radius-md)] bg-amber-50 border border-amber-200 text-[12px] text-amber-800 leading-relaxed"
+                  data-testid="create-dialog-unassigned-hint"
+                >
+                  你当前为未归属，创建后同部门同事暂不可见，管理员为你分配部门时可一并归入
+                </p>
+              ) : null}
             </fieldset>
           ) : null}
         </form>

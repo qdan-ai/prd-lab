@@ -34,7 +34,7 @@ export function markInTeam(accounts: Array<{ id: string; name: string }>, member
 }
 
 export function collabRemoveConfirmText(name: string): string {
-  return `${name} 将不能再拉取、推送和新建版本；已提交的版本与记录都会保留。team 项目里 ta 仍可在网页上查看。`;
+  return `${name} 将不能再拉取、推送和新建版本；已提交的版本与记录都会保留。若为团队可见项目，仅同部门同事及有该项目部门查看权限的成员仍可在网页上查看。`;
 }
 
 interface Props {

@@ -1,12 +1,13 @@
 "use client";
 
 import { useMemo, useRef, useState } from "react";
-import { Building2, Search } from "lucide-react";
+import { Building2, Search, SlidersHorizontal, X } from "lucide-react";
 import { toast } from "sonner";
 import useSWR from "swr";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
+import { SelectPopover, type SelectPopoverOption } from "@/components/ui/select-popover";
 import { useModalStack } from "@/components/modal-stack";
 import {
   accountsApi,
@@ -18,7 +19,7 @@ import {
   type PasswordResetResult,
 } from "@/lib/api-client";
 import { accountErrorMessage } from "@/lib/account-ui/feedback";
-import { accountCard, AccountNotice } from "./form-parts";
+import { AccountNotice } from "./form-parts";
 import {
   filterAdminUsers,
   formatTeamScopeBadge,
@@ -33,11 +34,10 @@ import { TeamScopeDialog } from "./team-scope-dialog";
 
 type ConfirmablePlan = Extract<DepartmentChangePlan, { kind: "first_assign" | "transfer" }>;
 
-const SCOPE_BADGE_CLASSES = {
-  admin: "bg-ink-100 text-ink-500 border-ink-200",
-  all: "bg-[color:var(--color-accent-bg)] text-blue-700 border-blue-200",
-  custom: "bg-violet-50 text-violet-700 border-violet-200",
-  own: "bg-ink-50 text-ink-700 border-ink-200",
+const SCOPE_TRIGGER_CLASSES = {
+  all: "bg-[color:var(--color-accent-bg)] text-[color:var(--color-accent)] border-[color:var(--color-accent)]/25 hover:border-[color:var(--color-accent)]/50",
+  custom: "bg-ink-100 text-ink-900 border-ink-300 hover:border-ink-400 hover:bg-ink-150",
+  own: "bg-white text-ink-600 border-ink-200 hover:border-ink-300 hover:text-ink-900 hover:bg-ink-50",
 } as const;
 
 export function UsersTable({
@@ -80,10 +80,11 @@ export function UsersTable({
     plan: ConfirmablePlan;
   } | null>(null);
 
+  const searchInputRef = useRef<HTMLInputElement | null>(null);
   const deptMgrTrigger = useRef<HTMLButtonElement | null>(null);
   const resetTrigger = useRef<HTMLButtonElement | null>(null);
   const scopeTrigger = useRef<HTMLButtonElement | null>(null);
-  const deptChangeTrigger = useRef<HTMLSelectElement | null>(null);
+  const deptChangeTrigger = useRef<HTMLButtonElement | null>(null);
 
   const effectiveDeptFilter =
     deptFilter &&
@@ -101,13 +102,49 @@ export function UsersTable({
     [users, effectiveDeptFilter, search],
   );
 
+  const deptFilterOptions = useMemo<SelectPopoverOption[]>(
+    () => [
+      { value: "", label: "全部部门", meta: `${users.length}` },
+      ...sortedDepartments.map((dept, index) => ({
+        value: dept.id,
+        label: dept.name,
+        meta: `${dept.memberCount}`,
+        separatorBefore: index === 0,
+      })),
+      {
+        value: "unassigned",
+        label: UNASSIGNED_DEPT_NAME,
+        meta: `${unassignedCount}`,
+        dotTone: "warning",
+        separatorBefore: true,
+      },
+    ],
+    [sortedDepartments, users.length, unassignedCount],
+  );
+
+  const baseRowDeptOptions = useMemo<SelectPopoverOption[]>(
+    () => [
+      ...sortedDepartments.map((dept) => ({
+        value: dept.id,
+        label: dept.name,
+      })),
+      {
+        value: "",
+        label: UNASSIGNED_DEPT_NAME,
+        dotTone: "warning",
+        separatorBefore: sortedDepartments.length > 0,
+      },
+    ],
+    [sortedDepartments],
+  );
+
   const hasActiveFilter = Boolean(effectiveDeptFilter || search.trim());
   const loadError = usersError ?? deptsError;
 
   async function handleDepartmentSelect(
     user: AdminAccountUser,
     rawDeptId: string,
-    selectElement: HTMLSelectElement,
+    triggerEl: HTMLButtonElement | null,
   ) {
     const nextDepartmentId = rawDeptId || null;
     const plan = planDepartmentChange(user, nextDepartmentId, sortedDepartments);
@@ -146,21 +183,24 @@ export function UsersTable({
       return;
     }
 
-    deptChangeTrigger.current = selectElement;
+    deptChangeTrigger.current = triggerEl;
     setDeptChangeTarget({ user, plan });
   }
 
   return (
     <div className="space-y-4">
       <p className="text-[12.5px] text-ink-500 leading-relaxed">
-        按注册时间倒序显示。可为所有账号（含管理员本人）调整所属部门，并为普通账号独立配置团队项目可见范围；重置密码仅适用于其他账号，本人密码请在个人资料中修改。
+        按注册时间倒序显示。点击行内部门或可见范围即可调整归属与查看权限；重置密码仅适用于其他账号。
       </p>
 
-      {/* 顶部工具栏：统计与未归属筛选胶囊 + 部门筛选 + 搜索 + 管理部门 */}
+      {/* 顶部工具栏：人数统计 + 未归属快捷筛选 + 部门筛选 + 搜索 + 管理部门 */}
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex flex-wrap items-center gap-2">
-          <span className="inline-flex items-center rounded-full border border-ink-200 bg-white px-2.5 py-1 text-[12px] text-ink-700 tabular-nums">
-            共 {users.length} 人
+        <div className="flex flex-wrap items-center gap-2.5 text-[12.5px] text-ink-500">
+          <span className="tabular-nums">
+            共 <strong className="font-medium text-ink-900">{users.length}</strong> 人
+          </span>
+          <span className="text-ink-300 select-none" aria-hidden>
+            ·
           </span>
           {unassignedCount > 0 ? (
             <button
@@ -169,37 +209,48 @@ export function UsersTable({
               onClick={() =>
                 setDeptFilter((prev) => (prev === "unassigned" ? "" : "unassigned"))
               }
-              className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-[12px] font-medium transition-colors cursor-pointer tabular-nums ${
+              className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[12px] font-medium transition-colors cursor-pointer tabular-nums focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ink-900 focus-visible:ring-offset-1 ${
                 effectiveDeptFilter === "unassigned"
-                  ? "border-amber-600 bg-amber-500 text-white"
-                  : "border-amber-300 bg-amber-50 text-amber-800 hover:bg-amber-100"
+                  ? "border-ink-900 bg-ink-900 text-ink-50"
+                  : "border-ink-200 bg-white text-ink-700 hover:border-ink-300 hover:bg-ink-50"
               }`}
             >
+              <span
+                aria-hidden
+                className="w-1.5 h-1.5 rounded-full shrink-0 bg-[color:var(--color-warning)]"
+              />
               <span>{unassignedCount} 人未归属</span>
-              <span>{effectiveDeptFilter === "unassigned" ? "✓" : "· 点击筛选"}</span>
+              {effectiveDeptFilter === "unassigned" ? (
+                <X size={11} aria-hidden className="ml-0.5 opacity-80" />
+              ) : null}
             </button>
           ) : (
-            <span className="inline-flex items-center rounded-full border border-emerald-200 bg-[color:var(--color-success-bg)] px-2.5 py-1 text-[12px] text-[color:var(--color-success)]">
-              全员已分配部门
+            <span className="inline-flex items-center gap-1.5 text-[12px] text-ink-500">
+              <span
+                aria-hidden
+                className="w-1.5 h-1.5 rounded-full bg-[color:var(--color-success)] shrink-0"
+              />
+              <span>全员已分配部门</span>
             </span>
           )}
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          <select
-            aria-label="按部门筛选"
+          <SelectPopover
             value={effectiveDeptFilter}
-            onChange={(event) => setDeptFilter(event.target.value)}
-            className="h-8 min-w-[144px] rounded-[var(--radius-md)] border border-ink-200 bg-white px-2.5 text-[12.5px] text-ink-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ink-900"
-          >
-            <option value="">全部部门</option>
-            {sortedDepartments.map((dept) => (
-              <option key={dept.id} value={dept.id}>
-                {dept.name}
-              </option>
-            ))}
-            <option value="unassigned">{UNASSIGNED_DEPT_NAME}</option>
-          </select>
+            options={deptFilterOptions}
+            onValueChange={(next) => setDeptFilter(next)}
+            ariaLabel="按部门筛选"
+            prefixLabel="部门："
+            searchable="auto"
+            searchPlaceholder="搜索部门名称…"
+            emptyText="无匹配部门"
+            active={Boolean(effectiveDeptFilter)}
+            testId="admin-dept-filter"
+            popoverTestId="admin-dept-filter-popover"
+            triggerClassName="min-w-[156px] max-w-[220px]"
+            contentClassName="w-[236px]"
+          />
 
           <div className="relative">
             <Search
@@ -208,13 +259,33 @@ export function UsersTable({
               className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-ink-400"
             />
             <Input
-              type="search"
+              ref={searchInputRef}
+              type="text"
               value={search}
               onChange={(event) => setSearch(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.key === "Escape" && search) {
+                  event.preventDefault();
+                  setSearch("");
+                }
+              }}
               placeholder="按姓名或邮箱搜索"
               aria-label="按姓名或邮箱搜索"
-              className="w-[196px] pl-8 text-[12.5px]"
+              className="w-[196px] pl-8 pr-7 text-[12.5px]"
             />
+            {search ? (
+              <button
+                type="button"
+                aria-label="清空账号搜索"
+                onClick={() => {
+                  setSearch("");
+                  searchInputRef.current?.focus();
+                }}
+                className="absolute right-1.5 top-1/2 -translate-y-1/2 p-0.5 rounded-[var(--radius-sm)] text-ink-400 hover:text-ink-800 hover:bg-ink-100 transition-colors cursor-pointer"
+              >
+                <X size={12} />
+              </button>
+            ) : null}
           </div>
 
           <Button
@@ -234,9 +305,9 @@ export function UsersTable({
       <AccountNotice error>{loadError ? accountErrorMessage(loadError) : ""}</AccountNotice>
       <AccountNotice error>{inlineError}</AccountNotice>
 
-      <div className={`${accountCard} overflow-x-auto`}>
+      <div className="bg-white border border-ink-200 rounded-[var(--radius-lg)] shadow-[var(--shadow-sm)] overflow-x-auto">
         <table className="w-full text-left text-[12px] whitespace-nowrap">
-          <thead className="text-ink-500">
+          <thead className="border-b border-ink-200 bg-ink-50/60 text-[11.5px] text-ink-500">
             <tr>
               {[
                 "姓名",
@@ -248,13 +319,16 @@ export function UsersTable({
                 "密码状态",
                 "操作",
               ].map((label) => (
-                <th key={label} className="font-medium pb-3 pr-4 last:pr-0">
+                <th
+                  key={label}
+                  className="font-medium py-2.5 pr-4 first:pl-5 last:pr-5"
+                >
                   {label}
                 </th>
               ))}
             </tr>
           </thead>
-          <tbody>
+          <tbody className="divide-y divide-ink-150">
             {visibleUsers.map((user) => {
               const isSelf = user.id === currentUserId;
               const isSavingDept = savingUserIds.has(user.id);
@@ -264,100 +338,95 @@ export function UsersTable({
                 !sortedDepartments.some((d) => d.id === user.department?.id)
                   ? user.department
                   : null;
+              const rowDeptOptions: readonly SelectPopoverOption[] = missingDeptOption
+                ? [{ value: missingDeptOption.id, label: missingDeptOption.name }, ...baseRowDeptOptions]
+                : baseRowDeptOptions;
 
               return (
-                <tr key={user.id} className="border-t border-ink-150">
-                  <td className="py-3 pr-4 font-medium text-ink-900">
-                    <span className="block max-w-[140px] truncate" title={user.name}>
+                <tr key={user.id} className="hover:bg-ink-50/70 transition-colors">
+                  <td className="py-3 pl-5 pr-4 font-medium text-ink-900">
+                    <span className="block max-w-[144px] truncate" title={user.name}>
                       {user.name}
                       {isSelf && <span className="text-ink-400 font-normal">（本人）</span>}
                     </span>
                   </td>
-                  <td className="py-3 pr-4 text-ink-600">
+                  <td className="py-3 pr-4 text-ink-500">
                     <span
-                      className="block max-w-[175px] truncate"
+                      className="block max-w-[180px] truncate"
                       title={user.email ?? undefined}
                     >
                       {user.email ?? "未填写"}
                     </span>
                   </td>
-                  <td className="py-3 pr-4 text-ink-800">
+                  <td className="py-3 pr-4 text-ink-700">
                     {user.role === "admin" ? "管理员" : "编辑者"}
                   </td>
-                  <td className="py-3 pr-4">
-                    <select
-                      aria-label={`设置 ${user.name} 的所属部门`}
+                  <td className="py-2.5 pr-4">
+                    <SelectPopover
+                      variant="inline"
                       value={user.department?.id ?? ""}
+                      options={rowDeptOptions}
                       disabled={isSavingDept}
-                      onChange={(event) =>
-                        void handleDepartmentSelect(
-                          user,
-                          event.target.value,
-                          event.currentTarget,
-                        )
+                      onValueChange={(nextValue, triggerEl) =>
+                        void handleDepartmentSelect(user, nextValue, triggerEl)
                       }
-                      className={`h-7 min-w-[124px] max-w-[168px] rounded-[var(--radius-sm)] border px-2 text-[12px] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ink-900 disabled:opacity-50 ${
-                        user.department === null
-                          ? "border-amber-300 bg-amber-50 text-amber-800"
-                          : "border-ink-200 bg-white text-ink-800 hover:border-ink-300"
-                      }`}
-                    >
-                      <option value="">{UNASSIGNED_DEPT_NAME}</option>
-                      {missingDeptOption && (
-                        <option value={missingDeptOption.id}>{missingDeptOption.name}</option>
-                      )}
-                      {sortedDepartments.map((dept) => (
-                        <option key={dept.id} value={dept.id}>
-                          {dept.name}
-                        </option>
-                      ))}
-                    </select>
+                      ariaLabel={`设置 ${user.name} 的所属部门`}
+                      searchable="auto"
+                      searchPlaceholder="搜索部门…"
+                      emptyText="无匹配部门"
+                      testId={`user-dept-select-${user.id}`}
+                      popoverTestId={`user-dept-popover-${user.id}`}
+                      triggerClassName="min-w-[116px] max-w-[164px]"
+                      contentClassName="w-[216px]"
+                    />
                   </td>
-                  <td className="py-3 pr-4">
+                  <td className="py-2.5 pr-4">
                     {user.role === "admin" ? (
                       <span
                         title={scopeBadge.title}
-                        className={`inline-flex items-center rounded-full border px-2.5 py-0.5 text-[11.5px] font-medium ${SCOPE_BADGE_CLASSES.admin}`}
+                        className="text-[12px] text-ink-400"
                       >
                         {scopeBadge.label}
                       </span>
                     ) : (
-                      <div className="inline-flex items-center gap-1.5">
-                        <span
-                          title={scopeBadge.title}
-                          className={`inline-flex items-center rounded-full border px-2.5 py-0.5 text-[11.5px] font-medium ${SCOPE_BADGE_CLASSES[scopeBadge.tone]}`}
-                        >
-                          {scopeBadge.label}
-                        </span>
-                        <Button
-                          type="button"
-                          variant="ghost"
-                          size="sm"
-                          className="h-6 px-2 text-[11.5px] text-ink-600"
-                          aria-label={`配置 ${user.name} 的团队可见范围`}
-                          onClick={(event) => {
-                            scopeTrigger.current = event.currentTarget;
-                            setScopeTarget(user);
-                          }}
-                        >
-                          配置
-                        </Button>
-                      </div>
+                      <button
+                        type="button"
+                        title={scopeBadge.title}
+                        aria-label={`配置 ${user.name} 的团队可见范围`}
+                        onClick={(event) => {
+                          scopeTrigger.current = event.currentTarget;
+                          setScopeTarget(user);
+                        }}
+                        className={`group/scope inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[11.5px] font-medium transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ink-900 focus-visible:ring-offset-1 ${
+                          SCOPE_TRIGGER_CLASSES[
+                            scopeBadge.tone === "admin" ? "own" : scopeBadge.tone
+                          ]
+                        }`}
+                      >
+                        <span>{scopeBadge.label}</span>
+                        <SlidersHorizontal
+                          size={10}
+                          strokeWidth={2.2}
+                          aria-hidden
+                          className="opacity-45 group-hover/scope:opacity-100 transition-opacity shrink-0"
+                        />
+                      </button>
                     )}
                   </td>
-                  <td className="py-3 pr-4 font-mono text-[11px] text-ink-600">
+                  <td className="py-3 pr-4 font-mono text-[11px] text-ink-500 tabular-nums">
                     {user.createdAt.slice(0, 19).replace("T", " ")}
                   </td>
-                  <td className="py-3 pr-4 text-ink-700">
+                  <td className="py-3 pr-4 text-ink-600">
                     {user.passwordMode === "shared" ? "团队共享密码" : "个人密码"}
                   </td>
-                  <td className="py-3">
+                  <td className="py-2.5 pr-5">
                     {isSelf ? (
-                      <span className="text-ink-400">—</span>
+                      <span className="text-ink-300">—</span>
                     ) : (
                       <Button
-                        variant="secondary"
+                        variant="ghost"
                         size="sm"
+                        className="-ml-2.5 text-ink-600 hover:text-ink-900"
                         onClick={(event) => {
                           resetTrigger.current = event.currentTarget;
                           setResetTarget(user);
@@ -372,12 +441,12 @@ export function UsersTable({
             })}
             {visibleUsers.length === 0 && (
               <tr>
-                <td colSpan={8} className="py-8 text-center text-[12.5px] text-ink-400">
+                <td colSpan={8} className="py-10 text-center text-[12.5px] text-ink-400">
                   <span>没有符合条件的账号</span>
                   {hasActiveFilter && (
                     <button
                       type="button"
-                      className="ml-2 text-ink-700 underline hover:text-ink-900 cursor-pointer"
+                      className="ml-2 text-ink-700 underline underline-offset-2 hover:text-ink-900 cursor-pointer"
                       onClick={() => {
                         setDeptFilter("");
                         setSearch("");
@@ -491,7 +560,7 @@ function ResetPasswordDialog({
       }}
     >
       <DialogContent
-        className="w-[480px] max-w-[calc(100vw-32px)] max-h-[calc(100dvh-32px)] overflow-y-auto p-5"
+        className="w-[480px] max-w-[calc(100vw-32px)] max-h-[calc(100dvh-32px)] overflow-y-auto p-0 flex flex-col"
         showClose={!pending}
         onEscapeKeyDown={(event) => event.preventDefault()}
         onCloseAutoFocus={(event) => {
@@ -499,57 +568,63 @@ function ResetPasswordDialog({
           returnFocus();
         }}
       >
-        <DialogTitle className="pr-6 break-words">
-          {result ? "密码已重置" : `将「${user.name}」的密码重置为 600109？`}
-        </DialogTitle>
-        <DialogDescription>该用户原有的主站登录会话将在 60 秒内失效。</DialogDescription>
-        {result ? (
-          <div className="space-y-3 mt-4">
-            <dl className="text-[13px] bg-ink-50 border border-ink-200 rounded-[var(--radius-md)] p-3 space-y-2 break-all">
-              <div>
-                <dt className="inline text-ink-500">账号：</dt>
-                <dd className="inline">{result.user.name}</dd>
-              </div>
-              <div>
-                <dt className="inline text-ink-500">邮箱：</dt>
-                <dd className="inline">{result.user.email ?? "未填写"}</dd>
-              </div>
-              <div>
-                <dt className="inline text-ink-500">密码：</dt>
-                <dd className="inline font-mono">{result.password}</dd>
-              </div>
-            </dl>
-            <AccountNotice>
-              {result.apiTokensRevoked
-                ? "已撤销该用户全部 API Token。CLI、G-canvas 等工具需要重新登录授权。"
-                : "已保留工具授权，无需重新授权。"}
-            </AccountNotice>
-            <p className="text-[11px] text-ink-500">
-              请通过可信渠道告知本人，固定密码可能被他人猜到。
-            </p>
-          </div>
-        ) : (
-          <label className="flex items-start gap-2 mt-5 text-[12px] text-ink-700">
-            <input
-              type="checkbox"
-              className="mt-0.5"
-              checked={revokeApiTokens}
-              disabled={pending}
-              onChange={(event) => setRevokeApiTokens(event.target.checked)}
-            />
-            <span>
-              同时撤销该用户全部 API Token
-              <span className="block text-ink-500 mt-1">
-                勾选后，CLI、G-canvas 等工具需要重新登录授权。
+        <div className="px-6 pt-5 pb-4 border-b border-ink-150">
+          <DialogTitle className="pr-6 break-words">
+            {result ? "密码已重置" : `将「${user.name}」的密码重置为 600109？`}
+          </DialogTitle>
+          <DialogDescription>该用户原有的主站登录会话将在 60 秒内失效。</DialogDescription>
+        </div>
+
+        <div className="px-6 py-4 space-y-3.5">
+          {result ? (
+            <div className="space-y-3">
+              <dl className="text-[13px] bg-ink-50 border border-ink-200 rounded-[var(--radius-md)] p-3 space-y-2 break-all">
+                <div>
+                  <dt className="inline text-ink-500">账号：</dt>
+                  <dd className="inline">{result.user.name}</dd>
+                </div>
+                <div>
+                  <dt className="inline text-ink-500">邮箱：</dt>
+                  <dd className="inline">{result.user.email ?? "未填写"}</dd>
+                </div>
+                <div>
+                  <dt className="inline text-ink-500">密码：</dt>
+                  <dd className="inline font-mono">{result.password}</dd>
+                </div>
+              </dl>
+              <AccountNotice>
+                {result.apiTokensRevoked
+                  ? "已撤销该用户全部 API Token。CLI、G-canvas 等工具需要重新登录授权。"
+                  : "已保留工具授权，无需重新授权。"}
+              </AccountNotice>
+              <p className="text-[11.5px] text-ink-500">
+                请通过可信渠道告知本人，固定密码可能被他人猜到。
+              </p>
+            </div>
+          ) : (
+            <label className="flex items-start gap-2.5 rounded-[var(--radius-md)] border border-ink-200 bg-ink-50/70 p-3 text-[12.5px] text-ink-700 cursor-pointer">
+              <input
+                type="checkbox"
+                className="mt-0.5 accent-ink-900"
+                checked={revokeApiTokens}
+                disabled={pending}
+                onChange={(event) => setRevokeApiTokens(event.target.checked)}
+              />
+              <span>
+                <span className="font-medium text-ink-900">同时撤销该用户全部 API Token</span>
+                <span className="block text-[11.5px] text-ink-500 mt-1">
+                  勾选后，CLI、G-canvas 等工具需要重新登录授权。
+                </span>
               </span>
-            </span>
-          </label>
-        )}
-        <p className="text-[11px] text-ink-500 leading-relaxed my-4">
-          不影响项目数据与成员身份；已签发的预览会话不在本次退出范围。
-        </p>
-        <AccountNotice error>{error}</AccountNotice>
-        <div className="flex justify-end gap-2 mt-5">
+            </label>
+          )}
+          <p className="text-[11.5px] text-ink-500 leading-relaxed">
+            不影响项目数据与成员身份；已签发的预览会话不在本次退出范围。
+          </p>
+          <AccountNotice error>{error}</AccountNotice>
+        </div>
+
+        <div className="flex justify-end gap-2 px-6 py-3.5 border-t border-ink-150 bg-ink-50/40 rounded-b-[var(--radius-lg)]">
           <Button variant="ghost" disabled={pending} onClick={close}>
             {result ? "完成" : "取消"}
           </Button>

@@ -77,16 +77,17 @@ export function UserMenu({ userName: fallbackName, onLogout }: UserMenuProps) {
           {hasProfileMeta ? (
             <div className="mt-1.5 flex items-center gap-1.5 flex-wrap" data-testid="user-menu-dept-meta">
               <span
-                className={cn(
-                  "inline-flex items-center text-[10.5px] leading-4 px-1.5 py-0.5 rounded-[var(--radius-sm)] border max-w-[160px] truncate",
-                  isUnassigned
-                    ? "bg-amber-50 text-amber-700 border-amber-200"
-                    : "bg-ink-100 text-ink-700 border-ink-200",
-                )}
+                className="inline-flex items-center gap-1 text-[10.5px] leading-4 px-1.5 py-0.5 rounded-[var(--radius-sm)] border bg-ink-100 text-ink-700 border-ink-200 max-w-[160px] truncate"
                 title={deptLabel}
                 data-testid="user-menu-department-badge"
               >
-                {deptLabel}
+                {isUnassigned ? (
+                  <span
+                    aria-hidden
+                    className="w-1.5 h-1.5 rounded-full bg-[color:var(--color-warning)] shrink-0"
+                  />
+                ) : null}
+                <span className="truncate">{deptLabel}</span>
               </span>
               {scopeNote ? (
                 <span

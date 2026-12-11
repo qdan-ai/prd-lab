@@ -140,190 +140,195 @@ export function DepartmentsDialog({
         }}
       >
         <DialogContent
-          className="w-[580px] max-w-[calc(100vw-32px)] max-h-[calc(100dvh-32px)] flex flex-col p-5"
+          className="w-[580px] max-w-[calc(100vw-32px)] max-h-[calc(100dvh-32px)] flex flex-col p-0"
           showClose={!anyPending && !deleteTarget}
           onEscapeKeyDown={(event) => event.preventDefault()}
+          onOpenAutoFocus={(event) => event.preventDefault()}
           onCloseAutoFocus={(event) => {
             event.preventDefault();
             returnFocus();
           }}
         >
-          <DialogTitle className="pr-6">
-            管理部门（{sortedDepartments.length}）
-          </DialogTitle>
-          <DialogDescription>
-            按中文拼音排序。仍有活跃成员或活跃历史项目的部门禁止直接删除；删除空部门时会自动解绑已归档引用并清理额外可见授权。
-          </DialogDescription>
+          <div className="px-6 pt-5 pb-4 border-b border-ink-150">
+            <DialogTitle className="pr-6">
+              管理部门（{sortedDepartments.length}）
+            </DialogTitle>
+            <DialogDescription>
+              按自然顺序排列。仍有活跃成员或活跃历史项目的部门不可直接删除；删除空部门时会自动解绑已归档引用并清理额外可见授权。
+            </DialogDescription>
+          </div>
 
-          <form onSubmit={handleCreate} className="flex items-center gap-2 mt-4">
-            <Input
-              ref={createInputRef}
-              value={newName}
-              onChange={(event) => {
-                setNewName(event.target.value);
-                if (error) setError("");
-              }}
-              placeholder="输入新部门名称（1–64 字，不能叫「未归属」）"
-              aria-label="新部门名称"
-              maxLength={64}
-              disabled={anyPending}
-              className="flex-1"
-            />
-            <Button type="submit" disabled={anyPending} className="shrink-0">
-              {creating ? "创建中…" : "新建部门"}
-            </Button>
-          </form>
+          <div className="px-6 py-4 flex-1 min-h-0 flex flex-col gap-3">
+            <form onSubmit={handleCreate} className="flex items-center gap-2 shrink-0">
+              <Input
+                ref={createInputRef}
+                value={newName}
+                onChange={(event) => {
+                  setNewName(event.target.value);
+                  if (error) setError("");
+                }}
+                placeholder="输入新部门名称（1–64 字，不能叫「未归属」）"
+                aria-label="新部门名称"
+                maxLength={64}
+                disabled={anyPending}
+                className="flex-1 text-[13px]"
+              />
+              <Button type="submit" disabled={anyPending} className="shrink-0">
+                {creating ? "创建中…" : "新建部门"}
+              </Button>
+            </form>
 
-          {error && (
-            <div className="mt-3">
-              <AccountNotice error>{error}</AccountNotice>
-            </div>
-          )}
+            {error && <AccountNotice error>{error}</AccountNotice>}
 
-          <div className="mt-4 flex-1 min-h-0 overflow-y-auto space-y-2 pr-0.5">
             {sortedDepartments.length === 0 ? (
-              <div className="rounded-[var(--radius-md)] border border-dashed border-ink-200 bg-ink-50 py-8 text-center text-[12.5px] text-ink-500">
+              <div className="rounded-[var(--radius-md)] border border-dashed border-ink-200 bg-ink-50 py-10 text-center text-[12.5px] text-ink-500">
                 暂无部门，请在上方输入名称新建第一个部门。
               </div>
             ) : (
-              sortedDepartments.map((dept) => {
-                const isEditing = editingId === dept.id;
-                const isSavingRename = renamingId === dept.id;
-                const deleteBlockedReason =
-                  dept.memberCount > 0
-                    ? "该部门下仍有活跃成员，请先将其移出后再删除"
-                    : dept.projectCount > 0
-                      ? "该部门下仍有活跃历史项目，暂不可删除"
-                      : null;
-                const hasArchived =
-                  dept.archivedMemberCount > 0 || dept.archivedProjectCount > 0;
+              <div className="flex-1 min-h-0 overflow-y-auto rounded-[var(--radius-md)] border border-ink-200 bg-white divide-y divide-ink-150">
+                {sortedDepartments.map((dept) => {
+                  const isEditing = editingId === dept.id;
+                  const isSavingRename = renamingId === dept.id;
+                  const deleteBlockedReason =
+                    dept.memberCount > 0
+                      ? "该部门下仍有活跃成员，请先将其移出后再删除"
+                      : dept.projectCount > 0
+                        ? "该部门下仍有活跃历史项目，暂不可删除"
+                        : null;
+                  const hasArchived =
+                    dept.archivedMemberCount > 0 || dept.archivedProjectCount > 0;
 
-                return (
-                  <div
-                    key={dept.id}
-                    className="rounded-[var(--radius-md)] border border-ink-150 bg-white px-3 py-2.5 flex items-center justify-between gap-3"
-                  >
-                    {isEditing ? (
-                      <form
-                        onSubmit={(event) => handleRenameSubmit(event, dept)}
-                        className="flex items-center gap-2 flex-1 min-w-0"
-                      >
-                        <Input
-                          value={editingName}
-                          onChange={(event) => {
-                            setEditingName(event.target.value);
-                            if (error) setError("");
-                          }}
-                          aria-label={`重命名部门 ${dept.name}`}
-                          maxLength={64}
-                          disabled={isSavingRename}
-                          autoFocus
-                          className="h-7 text-[12.5px] flex-1"
-                        />
-                        <Button
-                          type="submit"
-                          size="sm"
-                          disabled={isSavingRename}
-                          className="shrink-0"
+                  return (
+                    <div
+                      key={dept.id}
+                      className="px-3.5 py-2.5 flex items-center justify-between gap-3 hover:bg-ink-50/80 transition-colors"
+                    >
+                      {isEditing ? (
+                        <form
+                          onSubmit={(event) => handleRenameSubmit(event, dept)}
+                          className="flex items-center gap-2 flex-1 min-w-0"
                         >
-                          {isSavingRename ? "保存中…" : "保存"}
-                        </Button>
-                        <Button
-                          type="button"
-                          variant="ghost"
-                          size="sm"
-                          disabled={isSavingRename}
-                          onClick={cancelRename}
-                          className="shrink-0"
-                        >
-                          取消
-                        </Button>
-                      </form>
-                    ) : (
-                      <>
-                        <div className="min-w-0 flex-1">
-                          <div
-                            className="text-[13px] font-medium text-ink-900 truncate"
-                            title={dept.name}
+                          <Input
+                            value={editingName}
+                            onChange={(event) => {
+                              setEditingName(event.target.value);
+                              if (error) setError("");
+                            }}
+                            aria-label={`重命名部门 ${dept.name}`}
+                            maxLength={64}
+                            disabled={isSavingRename}
+                            autoFocus
+                            className="h-7 text-[12.5px] flex-1"
+                          />
+                          <Button
+                            type="submit"
+                            size="sm"
+                            disabled={isSavingRename}
+                            className="shrink-0"
                           >
-                            {dept.name}
-                          </div>
-                          <div className="mt-0.5 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[11.5px] text-ink-500">
-                            <span>
-                              活跃成员：
-                              {dept.memberCount > 0 ? (
-                                <button
-                                  type="button"
-                                  className="text-ink-700 underline hover:text-ink-900 cursor-pointer"
-                                  onClick={() => {
-                                    onFilterByDepartment(dept.id);
-                                    onClose();
-                                  }}
-                                >
-                                  {dept.memberCount} 人
-                                </button>
-                              ) : (
-                                "0 人"
-                              )}
-                            </span>
-                            <span>活跃项目：{dept.projectCount} 个</span>
-                            {hasArchived && (
-                              <span className="text-ink-400">
-                                含归档（{dept.archivedMemberCount} 人 / {dept.archivedProjectCount} 项）
-                              </span>
-                            )}
-                          </div>
-                        </div>
-
-                        <div className="flex items-center gap-1.5 shrink-0">
+                            {isSavingRename ? "保存中…" : "保存"}
+                          </Button>
                           <Button
                             type="button"
-                            variant="secondary"
+                            variant="ghost"
                             size="sm"
-                            disabled={anyPending}
-                            onClick={() => startRename(dept)}
+                            disabled={isSavingRename}
+                            onClick={cancelRename}
+                            className="shrink-0"
                           >
-                            重命名
+                            取消
                           </Button>
-                          {deleteBlockedReason ? (
-                            <span title={deleteBlockedReason} className="inline-flex">
-                              <Button
-                                type="button"
-                                variant="ghost"
-                                size="sm"
-                                disabled
-                                aria-label={`无法删除「${dept.name}」：${deleteBlockedReason}`}
-                                className="text-ink-400"
-                              >
-                                删除
-                              </Button>
-                            </span>
-                          ) : (
+                        </form>
+                      ) : (
+                        <>
+                          <div className="min-w-0 flex-1">
+                            <div
+                              className="text-[13px] font-medium text-ink-900 truncate"
+                              title={dept.name}
+                            >
+                              {dept.name}
+                            </div>
+                            <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11.5px] text-ink-500 tabular-nums">
+                              <span>
+                                成员{" "}
+                                {dept.memberCount > 0 ? (
+                                  <button
+                                    type="button"
+                                    className="text-ink-800 underline underline-offset-2 hover:text-ink-950 cursor-pointer"
+                                    onClick={() => {
+                                      onFilterByDepartment(dept.id);
+                                      onClose();
+                                    }}
+                                  >
+                                    {dept.memberCount} 人
+                                  </button>
+                                ) : (
+                                  "0 人"
+                                )}
+                              </span>
+                              <span className="text-ink-300" aria-hidden>
+                                ·
+                              </span>
+                              <span>项目 {dept.projectCount} 个</span>
+                              {hasArchived && (
+                                <>
+                                  <span className="text-ink-300" aria-hidden>
+                                    ·
+                                  </span>
+                                  <span className="text-ink-400">
+                                    含归档 {dept.archivedMemberCount} 人 / {dept.archivedProjectCount} 项
+                                  </span>
+                                </>
+                              )}
+                            </div>
+                          </div>
+
+                          <div className="flex items-center gap-1 shrink-0">
                             <Button
                               type="button"
                               variant="ghost"
                               size="sm"
                               disabled={anyPending}
-                              className="text-[color:var(--color-danger)] hover:text-[color:var(--color-danger)] hover:bg-[color:var(--color-danger-bg)]"
-                              onClick={(event) => {
-                                deleteTriggerRef.current = event.currentTarget;
-                                setError("");
-                                setDeleteTarget(dept);
-                              }}
+                              className="text-ink-600 hover:text-ink-900"
+                              onClick={() => startRename(dept)}
                             >
-                              删除
+                              重命名
                             </Button>
-                          )}
-                        </div>
-                      </>
-                    )}
-                  </div>
-                );
-              })
+                            {deleteBlockedReason ? (
+                              <span
+                                title={deleteBlockedReason}
+                                aria-label={`无法删除「${dept.name}」：${deleteBlockedReason}`}
+                                className="inline-flex items-center justify-center min-w-[52px] px-2 h-7 text-[11.5px] text-ink-400 cursor-not-allowed select-none"
+                              >
+                                占用中
+                              </span>
+                            ) : (
+                              <Button
+                                type="button"
+                                variant="ghost"
+                                size="sm"
+                                disabled={anyPending}
+                                className="min-w-[52px] justify-center text-ink-500 hover:text-[color:var(--color-danger)] hover:bg-[color:var(--color-danger-bg)]"
+                                onClick={(event) => {
+                                  deleteTriggerRef.current = event.currentTarget;
+                                  setError("");
+                                  setDeleteTarget(dept);
+                                }}
+                              >
+                                删除
+                              </Button>
+                            )}
+                          </div>
+                        </>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
             )}
           </div>
 
-          <div className="flex justify-end mt-5 pt-3 border-t border-ink-150">
+          <div className="flex justify-end px-6 py-3.5 border-t border-ink-150 bg-ink-50/40 rounded-b-[var(--radius-lg)]">
             <Button variant="secondary" disabled={anyPending} onClick={close}>
               完成
             </Button>
@@ -407,7 +412,7 @@ function DeleteDepartmentConfirmDialog({
       }}
     >
       <DialogContent
-        className="w-[460px] max-w-[calc(100vw-32px)] max-h-[calc(100dvh-32px)] overflow-y-auto p-5"
+        className="w-[460px] max-w-[calc(100vw-32px)] max-h-[calc(100dvh-32px)] overflow-y-auto p-0 flex flex-col"
         showClose={!pending}
         onEscapeKeyDown={(event) => event.preventDefault()}
         onCloseAutoFocus={(event) => {
@@ -415,18 +420,20 @@ function DeleteDepartmentConfirmDialog({
           returnFocus();
         }}
       >
-        <DialogTitle className="pr-6 break-words">
-          确认删除空部门「{department.name}」？
-        </DialogTitle>
-        <DialogDescription>
-          该部门当前无活跃成员与活跃历史项目，删除后不可恢复。
-        </DialogDescription>
+        <div className="px-6 pt-5 pb-4 border-b border-ink-150">
+          <DialogTitle className="pr-6 break-words">
+            确认删除空部门「{department.name}」？
+          </DialogTitle>
+          <DialogDescription>
+            该部门当前无活跃成员与活跃历史项目，删除后不可恢复。
+          </DialogDescription>
+        </div>
 
-        <div className="mt-4 space-y-3">
+        <div className="px-6 py-4 space-y-3">
           {hasArchived ? (
-            <div className="rounded-[var(--radius-md)] border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-[12.5px] text-amber-900 leading-relaxed">
-              该部门仍关联 <strong>{department.archivedMemberCount} 名已归档账号</strong>与{" "}
-              <strong>{department.archivedProjectCount} 个已归档项目</strong>
+            <div className="rounded-[var(--radius-md)] border border-ink-200 border-l-2 border-l-[color:var(--color-warning)] bg-ink-50 px-3.5 py-2.5 text-[12.5px] text-ink-700 leading-relaxed">
+              该部门仍关联 <strong className="font-medium text-ink-900">{department.archivedMemberCount} 名已归档账号</strong>与{" "}
+              <strong className="font-medium text-ink-900">{department.archivedProjectCount} 个已归档项目</strong>
               ；确认删除后将自动解绑为「未归属」，同时清理挂在该部门上的额外可见授权。
             </div>
           ) : (
@@ -437,7 +444,7 @@ function DeleteDepartmentConfirmDialog({
           <AccountNotice error>{error}</AccountNotice>
         </div>
 
-        <div className="flex justify-end gap-2 mt-5">
+        <div className="flex justify-end gap-2 px-6 py-3.5 border-t border-ink-150 bg-ink-50/40 rounded-b-[var(--radius-lg)]">
           <Button variant="ghost" disabled={pending} onClick={close}>
             取消
           </Button>

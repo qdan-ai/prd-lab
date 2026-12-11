@@ -34,36 +34,43 @@ export function ProfileForm({ initialUser, allowEmptySharedPassword }: { initial
       <form onSubmit={save} className="space-y-4">
         <AccountField id="profile-name" label="姓名" value={name} onChange={(e) => setName(e.target.value)} required autoComplete="nickname" hint="1–64 个字符，不包含 @" />
         <AccountField id="profile-email" label="邮箱" type="email" value={email} onChange={(e) => setEmail(e.target.value)} autoComplete="email" required={user.email !== null} hint={user.email === null ? "老账号尚未填写邮箱，可在这里补充" : undefined} />
-        <div className="rounded-[var(--radius-md)] border border-ink-150 bg-ink-50 px-3.5 py-3 space-y-1.5 text-[12px] text-ink-500">
-          <p>
-            站点角色：
-            <span className="font-medium text-ink-900">
+        <div className="rounded-[var(--radius-md)] border border-ink-150 bg-ink-50/70 px-4 py-3">
+          <dl className="grid grid-cols-[104px_1fr] gap-y-2 gap-x-3 text-[12.5px]">
+            <dt className="text-ink-500">站点角色</dt>
+            <dd className="font-medium text-ink-900">
               {user.role === "admin" ? "管理员" : "编辑者"}
-            </span>
-            （只读）
-          </p>
-          <p>
-            所属部门：
-            <span className="font-medium text-ink-900">
-              {user.department?.name ?? UNASSIGNED_DEPT_NAME}
-            </span>
+            </dd>
+
+            <dt className="text-ink-500">所属部门</dt>
+            <dd className="font-medium text-ink-900 min-w-0">
+              {user.department === null ? (
+                <span className="inline-flex items-center gap-1.5 text-ink-700">
+                  <span
+                    aria-hidden
+                    className="w-1.5 h-1.5 rounded-full bg-[color:var(--color-warning)] shrink-0"
+                  />
+                  {UNASSIGNED_DEPT_NAME}
+                </span>
+              ) : (
+                user.department.name
+              )}
+            </dd>
+
+            <dt className="text-ink-500">团队可见范围</dt>
+            <dd className="font-medium text-ink-900">{formatProfileTeamScope(user)}</dd>
+          </dl>
+
+          <div className="mt-3 pt-2.5 border-t border-ink-150 flex flex-wrap items-center justify-between gap-2 text-[11.5px] text-ink-500">
+            <span>以上组织与权限信息由管理员统一维护</span>
             {user.role === "admin" ? (
-              <>
-                （只读，可在{" "}
-                <Link href="/admin/users" className="underline text-ink-700 hover:text-ink-900">
-                  用户管理
-                </Link>{" "}
-                中调整）
-              </>
-            ) : (
-              "（只读，如需调整请联系管理员）"
-            )}
-          </p>
-          <p>
-            团队项目可见范围：
-            <span className="font-medium text-ink-900">{formatProfileTeamScope(user)}</span>
-            {user.role === "admin" ? "（只读）" : "（只读，由管理员设置）"}
-          </p>
+              <Link
+                href="/admin/users"
+                className="text-ink-700 hover:text-ink-950 underline underline-offset-2 shrink-0 transition-colors"
+              >
+                前往用户管理 →
+              </Link>
+            ) : null}
+          </div>
         </div>
         <AccountNotice error>{error}</AccountNotice><AccountNotice>{message}</AccountNotice>
         <Button type="submit" disabled={pending}>{pending ? "保存中…" : "保存资料"}</Button>

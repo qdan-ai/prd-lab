@@ -1,5 +1,6 @@
 import {
   collabVersions,
+  compareDepartmentNames,
   db,
   departments,
   isCollabEnabled,
@@ -226,7 +227,7 @@ export default async function ProjectsListPage({
         name: d.name,
         projectCount: teamCountByDept.get(d.id) ?? 0,
       }))
-      .sort((a, b) => zhCompare(a.name, b.name));
+      .sort((a, b) => compareDepartmentNames(a.name, b.name));
 
     for (const d of visibleDepartments) {
       deptNameMap.set(d.id, d.name);
@@ -313,9 +314,7 @@ export default async function ProjectsListPage({
     if (scopeMode === "all") {
       teamScopeBadge = { label: "全部部门", tone: "accent" };
     } else if (scopeMode === "multi") {
-      teamScopeBadge = { label: `${visibleDepartments.length} 个部门`, tone: "accent" };
-    } else if (scopeMode === "single" && visibleDepartments[0]) {
-      teamScopeBadge = { label: visibleDepartments[0].name, tone: "neutral" };
+      teamScopeBadge = { label: `${visibleDepartments.length} 个部门`, tone: "neutral" };
     }
 
     // Validate URL filter params against viewer scope.
@@ -386,13 +385,7 @@ export default async function ProjectsListPage({
     if (canViewAllTeams) {
       teamScopeBadge = { label: "全部部门", tone: "accent" };
     } else if (allowedDeptIds.size >= 2) {
-      teamScopeBadge = { label: `${allowedDeptIds.size} 个部门`, tone: "accent" };
-    } else if (allowedDeptIds.size === 1) {
-      const singleId = [...allowedDeptIds][0]!;
-      const singleName = deptNameMap.get(singleId);
-      if (singleName) {
-        teamScopeBadge = { label: singleName, tone: "neutral" };
-      }
+      teamScopeBadge = { label: `${allowedDeptIds.size} 个部门`, tone: "neutral" };
     }
   }
 

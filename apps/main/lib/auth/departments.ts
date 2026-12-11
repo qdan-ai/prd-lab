@@ -1,5 +1,6 @@
 import { and, eq, inArray, isNotNull, isNull, sql } from "drizzle-orm";
 import {
+  compareDepartmentNames,
   departments,
   isUuid,
   projects,
@@ -33,10 +34,8 @@ import {
   type AccountTransaction,
 } from "./account-session";
 
-const zhCollator = new Intl.Collator("zh-Hans-CN");
-
 function sortDepartmentRefs(refs: DepartmentRef[]): DepartmentRef[] {
-  return [...refs].sort((a, b) => zhCollator.compare(a.name, b.name) || a.id.localeCompare(b.id));
+  return [...refs].sort((a, b) => compareDepartmentNames(a.name, b.name) || a.id.localeCompare(b.id));
 }
 
 function extractAffectedRows(result: unknown): number {
@@ -190,7 +189,7 @@ export async function listDepartments(session: Session): Promise<DepartmentItem[
     }
 
     return list
-      .sort((a, b) => zhCollator.compare(a.name, b.name) || a.id.localeCompare(b.id))
+      .sort((a, b) => compareDepartmentNames(a.name, b.name) || a.id.localeCompare(b.id))
       .map((d) => {
         const u = userStats.get(d.id);
         const p = projectStats.get(d.id);

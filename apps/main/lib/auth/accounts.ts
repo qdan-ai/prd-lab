@@ -1,6 +1,7 @@
 import { and, desc, eq, inArray, isNull, sql } from "drizzle-orm";
 import {
   apiTokens,
+  compareDepartmentNames,
   departments,
   hashPassword,
   projects,
@@ -19,10 +20,8 @@ import { verifyAccountPassword } from "./credentials";
 
 export const RESET_PASSWORD = "600109";
 
-const zhCollator = new Intl.Collator("zh-Hans-CN");
-
 function sortDepartmentRefs(refs: DepartmentRef[]): DepartmentRef[] {
-  return [...refs].sort((a, b) => zhCollator.compare(a.name, b.name) || a.id.localeCompare(b.id));
+  return [...refs].sort((a, b) => compareDepartmentNames(a.name, b.name) || a.id.localeCompare(b.id));
 }
 
 export function accountProfile(

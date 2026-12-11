@@ -90,7 +90,7 @@ export function DepartmentChangeDialog({
   return (
     <Dialog open onOpenChange={(open) => { if (!open) close(); }}>
       <DialogContent
-        className="w-[510px] max-w-[calc(100vw-32px)] max-h-[calc(100dvh-32px)] overflow-y-auto p-5"
+        className="w-[510px] max-w-[calc(100vw-32px)] max-h-[calc(100dvh-32px)] overflow-y-auto p-0 flex flex-col"
         showClose={!pending}
         onEscapeKeyDown={(event) => event.preventDefault()}
         onCloseAutoFocus={(event) => {
@@ -98,23 +98,25 @@ export function DepartmentChangeDialog({
           returnFocus();
         }}
       >
-        <DialogTitle className="pr-6 break-words">
-          {plan.kind === "first_assign"
-            ? `将「${user.name}」分配至「${plan.targetDepartmentName}」`
-            : `将「${user.name}」从「${plan.fromDepartmentName}」调整至「${plan.targetDepartmentName}」？`}
-        </DialogTitle>
-        <DialogDescription>
-          {plan.kind === "first_assign"
-            ? "首次分配部门：检测到该用户名下存在未归属历史项目。"
-            : "员工调岗或移出部门时，历史项目将保留在原部门，不会随人员变动迁移。"}
-        </DialogDescription>
+        <div className="px-6 pt-5 pb-4 border-b border-ink-150">
+          <DialogTitle className="pr-6 break-words">
+            {plan.kind === "first_assign"
+              ? `将「${user.name}」分配至「${plan.targetDepartmentName}」`
+              : `将「${user.name}」从「${plan.fromDepartmentName}」调整至「${plan.targetDepartmentName}」？`}
+          </DialogTitle>
+          <DialogDescription>
+            {plan.kind === "first_assign"
+              ? "首次分配部门：检测到该用户名下存在未归属历史项目。"
+              : "员工调岗或移出部门时，历史项目将保留在原部门，不会随人员变动迁移。"}
+          </DialogDescription>
+        </div>
 
-        <div className="space-y-3 mt-4">
+        <div className="px-6 py-4 space-y-3">
           {plan.kind === "first_assign" ? (
             <label className="flex items-start gap-2.5 rounded-[var(--radius-md)] border border-ink-200 bg-ink-50 p-3 text-[13px] text-ink-800 cursor-pointer">
               <input
                 type="checkbox"
-                className="mt-0.5"
+                className="mt-0.5 accent-ink-900"
                 checked={migrate}
                 disabled={pending}
                 onChange={(event) => setMigrate(event.target.checked)}
@@ -129,11 +131,11 @@ export function DepartmentChangeDialog({
               </span>
             </label>
           ) : (
-            <div className="rounded-[var(--radius-md)] border border-blue-200 bg-blue-50/70 px-3.5 py-3 text-[12.5px] text-blue-950 leading-relaxed space-y-1">
+            <div className="rounded-[var(--radius-md)] border border-ink-200 bg-ink-50 px-3.5 py-3 text-[12.5px] text-ink-800 leading-relaxed space-y-1">
               {plan.assignedProjectCount > 0 ? (
                 <p>
                   原部门「{plan.fromDepartmentName}」下现有{" "}
-                  <strong>{plan.assignedProjectCount} 个</strong>历史项目将继续留在「
+                  <strong className="font-semibold text-ink-950">{plan.assignedProjectCount} 个</strong>历史项目将继续留在「
                   {plan.fromDepartmentName}」，此后新建项目归属「{plan.targetDepartmentName}」。
                 </p>
               ) : (
@@ -142,20 +144,20 @@ export function DepartmentChangeDialog({
                   {plan.targetDepartmentName}」。
                 </p>
               )}
-              <p className="text-[11.5px] text-blue-800/90">
+              <p className="text-[11.5px] text-ink-500">
                 原部门同事仍可查看原部门团队项目，该用户本人在「我的项目」中仍可查看自己创建的历史项目。
               </p>
             </div>
           )}
 
           {plan.extraVisibleDepartments.length > 0 && (
-            <div className="rounded-[var(--radius-md)] border border-amber-200 bg-amber-50 px-3.5 py-3 text-[12.5px] text-amber-900 leading-relaxed space-y-1">
+            <div className="rounded-[var(--radius-md)] border border-ink-200 border-l-2 border-l-[color:var(--color-warning)] bg-ink-50 px-3.5 py-3 text-[12.5px] text-ink-700 leading-relaxed space-y-1">
               <p>
-                <strong>可见范围提醒：</strong>
+                <strong className="font-medium text-ink-900">可见范围提醒：</strong>
                 该用户还配置了额外可见部门：{extraNames}，可在「团队可见范围」中按需调整。
               </p>
               {plan.overlapsExtra && (
-                <p className="text-[12px]">
+                <p className="text-[12px] text-ink-600">
                   {plan.willFallbackToOwnDept
                     ? `目标部门「${plan.targetDepartmentName}」正好在额外可见部门内，系统会自动去重；去重后不再有其他额外部门，可见范围将自动回退为「仅本部门」。`
                     : `目标部门「${plan.targetDepartmentName}」正好在额外可见部门内，系统会自动去重，并保留其余额外可见部门。`}
@@ -167,7 +169,7 @@ export function DepartmentChangeDialog({
           <AccountNotice error>{error}</AccountNotice>
         </div>
 
-        <div className="flex justify-end gap-2 mt-5">
+        <div className="flex justify-end gap-2 px-6 py-3.5 border-t border-ink-150 bg-ink-50/40 rounded-b-[var(--radius-lg)]">
           <Button variant="ghost" disabled={pending} onClick={close}>
             取消
           </Button>

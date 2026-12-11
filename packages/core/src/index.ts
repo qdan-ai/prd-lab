@@ -85,6 +85,7 @@ export { projectReadableBy, canReadProject } from "./project-access";
 export {
   INITIAL_DEPARTMENTS,
   RESERVED_DEPARTMENT_NAME,
+  compareDepartmentNames,
   type DepartmentRef,
   type TeamViewScope,
 } from "./departments";

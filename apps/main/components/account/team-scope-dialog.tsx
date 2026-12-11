@@ -55,6 +55,10 @@ export function TeamScopeDialog({
     return true;
   });
 
+  const selectableExtraDepts = useMemo(
+    () => sortedDepartments.filter((d) => d.id !== ownDeptId),
+    [sortedDepartments, ownDeptId],
+  );
   const validDeptIds = useMemo(
     () => new Set(sortedDepartments.map((d) => d.id)),
     [sortedDepartments],
@@ -64,7 +68,9 @@ export function TeamScopeDialog({
       [...selectedExtraIds].filter((id) => id !== ownDeptId && validDeptIds.has(id)),
     [selectedExtraIds, ownDeptId, validDeptIds],
   );
-  const hasSelectableExtraDepts = sortedDepartments.some((d) => d.id !== ownDeptId);
+  const hasSelectableExtraDepts = selectableExtraDepts.length > 0;
+  const allExtrasSelected =
+    hasSelectableExtraDepts && extraIds.length === selectableExtraDepts.length;
   const canSubmit = scope !== "custom" || extraIds.length > 0;
 
   function toggleExtra(deptId: string, checked: boolean) {
@@ -76,6 +82,18 @@ export function TeamScopeDialog({
       else next.delete(deptId);
       return next;
     });
+  }
+
+  function selectAllExtras() {
+    if (pending) return;
+    setError("");
+    setSelectedExtraIds(new Set(selectableExtraDepts.map((d) => d.id)));
+  }
+
+  function clearAllExtras() {
+    if (pending) return;
+    setError("");
+    setSelectedExtraIds(new Set());
   }
 
   async function save() {
@@ -115,7 +133,7 @@ export function TeamScopeDialog({
   return (
     <Dialog open onOpenChange={(open) => { if (!open) close(); }}>
       <DialogContent
-        className="w-[560px] max-w-[calc(100vw-32px)] max-h-[calc(100dvh-32px)] overflow-y-auto p-5"
+        className="w-[560px] max-w-[calc(100vw-32px)] max-h-[calc(100dvh-32px)] overflow-y-auto p-0 flex flex-col"
         showClose={!pending}
         onEscapeKeyDown={(event) => event.preventDefault()}
         onCloseAutoFocus={(event) => {
@@ -123,20 +141,30 @@ export function TeamScopeDialog({
           returnFocus();
         }}
       >
-        <DialogTitle className="pr-6 break-words">
-          配置「{user.name}」的团队可见范围
-        </DialogTitle>
-        <DialogDescription>
-          与站点管理员完全解耦：可按业务需要调整「团队项目」的查看范围，不会授予用户管理或重置密码等系统运维权限。
-        </DialogDescription>
+        <div className="px-6 pt-5 pb-4 border-b border-ink-150">
+          <DialogTitle className="pr-6 break-words">
+            配置「{user.name}」的团队可见范围
+          </DialogTitle>
+          <DialogDescription>
+            与站点管理员完全解耦：可按业务需要调整「团队项目」的查看范围，不会授予用户管理或重置密码等系统运维权限。
+          </DialogDescription>
+        </div>
 
-        <div className="mt-4 space-y-2.5">
-          <p className="text-[12px] text-ink-500">
-            当前所属部门：
-            <span className="font-medium text-ink-900">
-              {user.department?.name ?? UNASSIGNED_DEPT_NAME}
-            </span>
-          </p>
+        <div className="px-6 py-4 space-y-2.5">
+          <div className="flex items-center gap-1.5 text-[12px] text-ink-500 pb-0.5">
+            <span>当前所属部门：</span>
+            {user.department === null ? (
+              <span className="inline-flex items-center gap-1.5 font-medium text-ink-800">
+                <span
+                  aria-hidden
+                  className="w-1.5 h-1.5 rounded-full bg-[color:var(--color-warning)] shrink-0"
+                />
+                {UNASSIGNED_DEPT_NAME}
+              </span>
+            ) : (
+              <span className="font-medium text-ink-900">{user.department.name}</span>
+            )}
+          </div>
 
           {/* 档位 1：仅本部门 */}
           <label
@@ -150,7 +178,7 @@ export function TeamScopeDialog({
               type="radio"
               name="team-view-scope"
               value="own_dept"
-              className="mt-0.5"
+              className="mt-0.5 accent-ink-900"
               checked={scope === "own_dept"}
               disabled={pending}
               onChange={() => {
@@ -179,7 +207,7 @@ export function TeamScopeDialog({
                 type="radio"
                 name="team-view-scope"
                 value="custom"
-                className="mt-0.5"
+                className="mt-0.5 accent-ink-900"
                 checked={scope === "custom"}
                 disabled={pending}
                 onChange={() => {
@@ -202,56 +230,91 @@ export function TeamScopeDialog({
                     暂无可选部门，请先在「管理部门」中创建部门。
                   </p>
                 ) : (
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-4 gap-y-2 rounded-[var(--radius-sm)] border border-ink-200 bg-white p-3 max-h-[220px] overflow-y-auto">
-                    {sortedDepartments.map((dept) => {
-                      const isOwn = dept.id === ownDeptId;
-                      const checked = isOwn || selectedExtraIds.has(dept.id);
-                      return (
-                        <label
-                          key={dept.id}
-                          className={`flex items-center gap-2 text-[12.5px] min-w-0 ${
-                            isOwn
-                              ? "text-ink-400 cursor-default"
-                              : "text-ink-800 cursor-pointer"
-                          }`}
-                        >
-                          <input
-                            type="checkbox"
-                            checked={checked}
-                            disabled={pending || isOwn}
-                            onChange={(event) =>
-                              toggleExtra(dept.id, event.target.checked)
-                            }
-                          />
-                          <span className="truncate" title={dept.name}>
-                            {dept.name}
+                  <>
+                    {hasSelectableExtraDepts && (
+                      <div className="flex items-center justify-between gap-2 mb-1.5 text-[11.5px] text-ink-500">
+                        <span className="tabular-nums">
+                          已选 <strong className="font-medium text-ink-800">{extraIds.length}</strong> /{" "}
+                          {selectableExtraDepts.length} 个额外部门
+                        </span>
+                        <div className="flex items-center gap-2">
+                          <button
+                            type="button"
+                            disabled={pending || allExtrasSelected}
+                            onClick={selectAllExtras}
+                            className="text-ink-600 hover:text-ink-950 disabled:opacity-40 disabled:cursor-default cursor-pointer transition-colors"
+                          >
+                            全选其余
+                          </button>
+                          <span className="text-ink-300 select-none" aria-hidden>
+                            ·
                           </span>
-                          {isOwn && (
-                            <span className="shrink-0 rounded-[var(--radius-sm)] bg-ink-100 px-1.5 py-0.5 text-[10px] text-ink-500">
-                              当前所属 · 自动包含
+                          <button
+                            type="button"
+                            disabled={pending || extraIds.length === 0}
+                            onClick={clearAllExtras}
+                            className="text-ink-600 hover:text-ink-950 disabled:opacity-40 disabled:cursor-default cursor-pointer transition-colors"
+                          >
+                            清空
+                          </button>
+                        </div>
+                      </div>
+                    )}
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-2 gap-y-0.5 rounded-[var(--radius-sm)] border border-ink-200 bg-white p-2 max-h-[228px] overflow-y-auto">
+                      {sortedDepartments.map((dept) => {
+                        const isOwn = dept.id === ownDeptId;
+                        const checked = isOwn || selectedExtraIds.has(dept.id);
+                        return (
+                          <label
+                            key={dept.id}
+                            className={`flex items-center gap-2 rounded-[var(--radius-sm)] px-1.5 py-1 text-[12.5px] min-w-0 transition-colors ${
+                              isOwn
+                                ? "text-ink-400 cursor-default"
+                                : "text-ink-800 hover:bg-ink-50 cursor-pointer"
+                            }`}
+                          >
+                            <input
+                              type="checkbox"
+                              className="accent-ink-900 shrink-0"
+                              checked={checked}
+                              disabled={pending || isOwn}
+                              onChange={(event) =>
+                                toggleExtra(dept.id, event.target.checked)
+                              }
+                            />
+                            <span className="truncate" title={dept.name}>
+                              {dept.name}
                             </span>
-                          )}
-                        </label>
-                      );
-                    })}
-                  </div>
+                            {isOwn && (
+                              <span className="shrink-0 rounded-[var(--radius-sm)] bg-ink-100 px-1.5 py-0.5 text-[10px] text-ink-500">
+                                当前所属
+                              </span>
+                            )}
+                          </label>
+                        );
+                      })}
+                    </div>
+                  </>
                 )}
 
                 {!hasSelectableExtraDepts ? (
-                  <p className="text-[11.5px] text-amber-700 mt-2">
-                    暂无除当前所属部门外的其他部门可供勾选，请先在「管理部门」中新增部门。
+                  <p className="flex items-center gap-1.5 text-[11.5px] text-ink-600 mt-2">
+                    <span
+                      aria-hidden
+                      className="w-1.5 h-1.5 rounded-full bg-[color:var(--color-warning)] shrink-0"
+                    />
+                    <span>暂无除当前所属部门外的其他部门可供勾选，请先在「管理部门」中新增部门。</span>
                   </p>
                 ) : extraIds.length === 0 ? (
                   <p className="text-[11.5px] text-ink-500 mt-2">
                     请至少勾选 1 个除当前所属部门外的额外部门后保存。
                   </p>
-                ) : (
+                ) : user.department ? (
                   <p className="text-[11.5px] text-ink-500 mt-2">
-                    {user.department
-                      ? `已选 ${extraIds.length} 个额外可见部门（自动包含「${user.department.name}」）。`
-                      : `已选 ${extraIds.length} 个可见部门。`}
+                    已自动包含当前所属部门「{user.department.name}」。
                   </p>
-                )}
+                ) : null}
               </div>
             )}
           </div>
@@ -268,7 +331,7 @@ export function TeamScopeDialog({
               type="radio"
               name="team-view-scope"
               value="all"
-              className="mt-0.5"
+              className="mt-0.5 accent-ink-900"
               checked={scope === "all"}
               disabled={pending}
               onChange={() => {
@@ -291,7 +354,7 @@ export function TeamScopeDialog({
           <AccountNotice error>{error}</AccountNotice>
         </div>
 
-        <div className="flex justify-end gap-2 mt-5">
+        <div className="flex justify-end gap-2 px-6 py-3.5 border-t border-ink-150 bg-ink-50/40 rounded-b-[var(--radius-lg)]">
           <Button variant="ghost" disabled={pending} onClick={close}>
             取消
           </Button>

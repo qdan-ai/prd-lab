@@ -144,23 +144,41 @@ export function CreateDialog({
           {isProject && collabEnabled ? (
             <fieldset data-testid="create-dialog-kind">
               <legend className="text-[12px] text-ink-700 font-medium mb-1.5">项目类型</legend>
-              <div className="flex gap-4 text-sm">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                 {[
-                  { v: "upload", label: "普通（上传方案包）" },
-                  { v: "collab", label: "协同（多人各做各的版本，审核后定稿）" },
-                ].map((opt) => (
-                  <label key={opt.v} className="flex items-center gap-1.5 cursor-pointer">
-                    <input
-                      type="radio"
-                      name="project-kind"
-                      value={opt.v}
-                      checked={projectKind === opt.v}
-                      onChange={() => setProjectKind(opt.v as "upload" | "collab")}
-                      data-testid={`create-dialog-kind-${opt.v}`}
-                    />
-                    <span>{opt.label}</span>
-                  </label>
-                ))}
+                  { v: "upload", title: "普通项目", desc: "上传方案包快速预览与分享" },
+                  { v: "collab", title: "协同项目", desc: "多人并行迭代，审核后定稿" },
+                ].map((opt) => {
+                  const selected = projectKind === opt.v;
+                  return (
+                    <label
+                      key={opt.v}
+                      className={`flex items-start gap-2 rounded-[var(--radius-md)] border p-2.5 cursor-pointer transition-colors ${
+                        selected
+                          ? "border-ink-900 bg-ink-50"
+                          : "border-ink-200 bg-white hover:border-ink-300"
+                      }`}
+                    >
+                      <input
+                        type="radio"
+                        name="project-kind"
+                        value={opt.v}
+                        checked={selected}
+                        onChange={() => setProjectKind(opt.v as "upload" | "collab")}
+                        data-testid={`create-dialog-kind-${opt.v}`}
+                        className="mt-0.5 accent-ink-900"
+                      />
+                      <span className="min-w-0">
+                        <span className="block text-[13px] font-medium text-ink-900 leading-tight">
+                          {opt.title}
+                        </span>
+                        <span className="block text-[11.5px] text-ink-500 mt-0.5 leading-snug">
+                          {opt.desc}
+                        </span>
+                      </span>
+                    </label>
+                  );
+                })}
               </div>
             </fieldset>
           ) : null}
@@ -168,29 +186,53 @@ export function CreateDialog({
           {isProject ? (
             <fieldset>
               <legend className="text-[12px] text-ink-700 font-medium mb-1.5">可见性</legend>
-              <div className="flex flex-col sm:flex-row sm:flex-wrap gap-2 sm:gap-4 text-sm">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                 {[
-                  { v: "private", label: "私有（仅我）" },
-                  { v: "team", label: "团队（同部门及管理员/授权负责人可见）" },
-                ].map((opt) => (
-                  <label key={opt.v} className="flex items-center gap-1.5 cursor-pointer">
-                    <input
-                      type="radio"
-                      name="visibility"
-                      value={opt.v}
-                      checked={visibility === (opt.v as "private" | "team")}
-                      onChange={() => setVisibility(opt.v as "private" | "team")}
-                    />
-                    <span>{opt.label}</span>
-                  </label>
-                ))}
+                  { v: "private", title: "私有", desc: "仅我与显式协作成员可见" },
+                  { v: "team", title: "团队可见", desc: "同部门及授权负责人/管理员可见" },
+                ].map((opt) => {
+                  const selected = visibility === opt.v;
+                  return (
+                    <label
+                      key={opt.v}
+                      className={`flex items-start gap-2 rounded-[var(--radius-md)] border p-2.5 cursor-pointer transition-colors ${
+                        selected
+                          ? "border-ink-900 bg-ink-50"
+                          : "border-ink-200 bg-white hover:border-ink-300"
+                      }`}
+                    >
+                      <input
+                        type="radio"
+                        name="visibility"
+                        value={opt.v}
+                        checked={selected}
+                        onChange={() => setVisibility(opt.v as "private" | "team")}
+                        className="mt-0.5 accent-ink-900"
+                      />
+                      <span className="min-w-0">
+                        <span className="block text-[13px] font-medium text-ink-900 leading-tight">
+                          {opt.title}
+                        </span>
+                        <span className="block text-[11.5px] text-ink-500 mt-0.5 leading-snug">
+                          {opt.desc}
+                        </span>
+                      </span>
+                    </label>
+                  );
+                })}
               </div>
               {visibility === "team" && isUnassigned ? (
                 <p
-                  className="mt-2.5 px-3 py-2 rounded-[var(--radius-md)] bg-amber-50 border border-amber-200 text-[12px] text-amber-800 leading-relaxed"
+                  className="mt-2.5 flex items-start gap-2 px-3 py-2 rounded-[var(--radius-md)] bg-ink-50 border border-ink-200 border-l-2 border-l-[color:var(--color-warning)] text-[12px] text-ink-600 leading-relaxed"
                   data-testid="create-dialog-unassigned-hint"
                 >
-                  你当前为未归属，创建后同部门同事暂不可见，管理员为你分配部门时可一并归入
+                  <span
+                    aria-hidden
+                    className="mt-1.5 w-1.5 h-1.5 rounded-full bg-[color:var(--color-warning)] shrink-0"
+                  />
+                  <span>
+                    你当前为未归属，创建后同部门同事暂不可见，管理员为你分配部门时可一并归入
+                  </span>
                 </p>
               ) : null}
             </fieldset>

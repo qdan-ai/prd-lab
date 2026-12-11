@@ -294,107 +294,89 @@ function ProjectCard({
   onVisibility: () => void;
 }) {
   return (
-    <li>
+    <li className="h-full">
       <Link
         href={`/projects/${project.id}`}
-        className="group relative block rounded-[var(--radius-md)] bg-white border border-ink-200 p-4 transition-all duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ink-900 focus-visible:ring-offset-2 hover:bg-ink-50/60 hover:border-ink-300 hover:shadow-[var(--shadow-sm)]"
+        className="group relative flex flex-col justify-between h-full rounded-[var(--radius-md)] bg-white border border-ink-200 p-4 transition-all duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ink-900 focus-visible:ring-offset-2 hover:bg-ink-50/60 hover:border-ink-300 hover:shadow-[var(--shadow-sm)]"
       >
-        <div className="flex items-start justify-between gap-2 mb-3">
-          <div
-            className="text-[14px] font-semibold text-ink-900 truncate leading-tight pr-1"
-            title={project.name}
-          >
-            {project.name}
-          </div>
-          <div className="flex items-center gap-1 shrink-0">
-            {project.kind === "repo" ? <RepoChip /> : null}
-            {project.kind === "collab" ? <CollabChip /> : null}
-            <VisibilityChip visibility={project.visibility} />
-            {project.canManage || project.canChangeVisibility ? (
-              <DropdownMenu>
-                <DropdownMenuTrigger asChild>
-                  <button
-                    type="button"
+        <div>
+          <div className="flex items-start justify-between gap-2 mb-3">
+            <div
+              className="text-[14px] font-semibold text-ink-900 truncate leading-tight pr-1"
+              title={project.name}
+            >
+              {project.name}
+            </div>
+            <div className="flex items-center gap-1 shrink-0">
+              {project.kind === "repo" ? <RepoChip /> : null}
+              {project.kind === "collab" ? <CollabChip /> : null}
+              <VisibilityChip visibility={project.visibility} />
+              {project.canManage || project.canChangeVisibility ? (
+                <DropdownMenu>
+                  <DropdownMenuTrigger asChild>
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.preventDefault();
+                        e.stopPropagation();
+                      }}
+                      aria-label={`${project.name} 菜单`}
+                      data-testid={`card-menu-${project.id}`}
+                      className="opacity-0 group-hover:opacity-100 focus:opacity-100 transition-opacity p-0.5 hover:bg-ink-200 rounded-[var(--radius-sm)]"
+                    >
+                      <MoreHorizontal size={14} strokeWidth={2.25} className="text-ink-700" />
+                    </button>
+                  </DropdownMenuTrigger>
+                  <DropdownMenuContent
+                    align="end"
                     onClick={(e) => {
                       e.preventDefault();
                       e.stopPropagation();
                     }}
-                    aria-label={`${project.name} 菜单`}
-                    data-testid={`card-menu-${project.id}`}
-                    className="opacity-0 group-hover:opacity-100 focus:opacity-100 transition-opacity p-0.5 hover:bg-ink-200 rounded-[var(--radius-sm)]"
                   >
-                    <MoreHorizontal size={14} strokeWidth={2.25} className="text-ink-700" />
-                  </button>
-                </DropdownMenuTrigger>
-                <DropdownMenuContent
-                  align="end"
-                  onClick={(e) => {
-                    e.preventDefault();
-                    e.stopPropagation();
-                  }}
-                >
-                  {project.canChangeVisibility ? (
-                    <DropdownMenuItem onSelect={onVisibility}>
-                      {project.visibility === "team" ? "改为私有" : "改为团队可见"}
-                    </DropdownMenuItem>
-                  ) : null}
-                  {project.canManage ? (
-                    <DropdownMenuItem
-                      destructive
-                      onSelect={onDelete}
-                      data-testid={`card-delete-${project.id}`}
-                      className="gap-2"
-                    >
-                      <Trash2 size={13} />
-                      删除项目
-                    </DropdownMenuItem>
-                  ) : null}
-                </DropdownMenuContent>
-              </DropdownMenu>
-            ) : null}
+                    {project.canChangeVisibility ? (
+                      <DropdownMenuItem onSelect={onVisibility}>
+                        {project.visibility === "team" ? "改为私有" : "改为团队可见"}
+                      </DropdownMenuItem>
+                    ) : null}
+                    {project.canManage ? (
+                      <DropdownMenuItem
+                        destructive
+                        onSelect={onDelete}
+                        data-testid={`card-delete-${project.id}`}
+                        className="gap-2"
+                      >
+                        <Trash2 size={13} />
+                        删除项目
+                      </DropdownMenuItem>
+                    ) : null}
+                  </DropdownMenuContent>
+                </DropdownMenu>
+              ) : null}
+            </div>
+          </div>
+
+          <div className="text-[12px]">
+            <CardActivityRow project={project} />
+            <CardOwnerRow
+              project={project}
+              tab={tab}
+              scopeMode={scopeMode}
+              currentUserDepartmentId={currentUserDepartmentId}
+            />
           </div>
         </div>
 
-        <CardMeta
-          project={project}
-          tab={tab}
-          scopeMode={scopeMode}
-          currentUserDepartmentId={currentUserDepartmentId}
-        />
+        <div className="mt-3 pt-2.5 pr-5 border-t border-ink-150 text-[11px] text-ink-400 select-none tabular-nums truncate">
+          创建于 {formatRelative(project.createdAt)}
+        </div>
 
         <ArrowRight
           size={13}
-          className="absolute bottom-3 right-3 text-ink-300 group-hover:text-ink-700 group-hover:translate-x-0.5 transition-all"
+          className="absolute bottom-3.5 right-3.5 text-ink-300 group-hover:text-ink-700 group-hover:translate-x-0.5 transition-all"
         />
       </Link>
     </li>
-  );
-}
-
-function CardMeta({
-  project,
-  tab,
-  scopeMode,
-  currentUserDepartmentId,
-}: {
-  project: WorkbenchProject;
-  tab: WorkbenchTab;
-  scopeMode: WorkbenchScopeMode;
-  currentUserDepartmentId: string | null;
-}) {
-  return (
-    <div className="text-[12px]">
-      <CardActivityRow project={project} />
-      <CardOwnerRow
-        project={project}
-        tab={tab}
-        scopeMode={scopeMode}
-        currentUserDepartmentId={currentUserDepartmentId}
-      />
-      <div className="mt-2.5 pt-2.5 pr-5 border-t border-ink-150 text-[11px] text-ink-400 select-none tabular-nums truncate">
-        创建于 {formatRelative(project.createdAt)}
-      </div>
-    </div>
   );
 }
 
@@ -499,14 +481,11 @@ function CardOwnerRow({
       >
         <span className="truncate">{ownerDisplay}</span>
         <span className="text-ink-300 shrink-0">·</span>
-        <span
-          className={`text-[10.5px] px-1.5 py-0 rounded-[3px] truncate max-w-[120px] shrink-0 ${
-            isUnassignedDept
-              ? "bg-amber-50 text-amber-700"
-              : "bg-ink-100 text-ink-600"
-          }`}
-        >
-          {projDeptLabel}
+        <span className="inline-flex items-center gap-1 text-[10.5px] px-1.5 py-0.5 rounded-[var(--radius-sm)] bg-ink-100 text-ink-600 truncate max-w-[124px] shrink-0">
+          {isUnassignedDept ? (
+            <span aria-hidden className="w-1.5 h-1.5 rounded-full bg-[color:var(--color-warning)] shrink-0" />
+          ) : null}
+          <span className="truncate">{projDeptLabel}</span>
         </span>
       </div>
     );
@@ -523,14 +502,11 @@ function CardOwnerRow({
       >
         <span className="truncate">创建者：{ownerDisplay}</span>
         <span className="text-ink-300 shrink-0">·</span>
-        <span
-          className={`text-[10.5px] px-1.5 py-0 rounded-[3px] truncate max-w-[112px] shrink-0 ${
-            isUnassignedDept
-              ? "bg-amber-50 text-amber-700"
-              : "bg-ink-100 text-ink-600"
-          }`}
-        >
-          {projDeptLabel}
+        <span className="inline-flex items-center gap-1 text-[10.5px] px-1.5 py-0.5 rounded-[var(--radius-sm)] bg-ink-100 text-ink-600 truncate max-w-[116px] shrink-0">
+          {isUnassignedDept ? (
+            <span aria-hidden className="w-1.5 h-1.5 rounded-full bg-[color:var(--color-warning)] shrink-0" />
+          ) : null}
+          <span className="truncate">{projDeptLabel}</span>
         </span>
       </div>
     );
@@ -544,14 +520,11 @@ function CardOwnerRow({
         title={fullText}
         data-testid="card-owner-row"
       >
-        <span
-          className={`inline-block text-[10.5px] px-1.5 py-0 rounded-[3px] max-w-full truncate ${
-            isUnassignedDept
-              ? "bg-amber-50 text-amber-700"
-              : "bg-ink-100 text-ink-600"
-          }`}
-        >
-          {fullText}
+        <span className="inline-flex items-center gap-1 text-[10.5px] px-1.5 py-0.5 rounded-[var(--radius-sm)] bg-ink-100 text-ink-600 max-w-full truncate">
+          {isUnassignedDept ? (
+            <span aria-hidden className="w-1.5 h-1.5 rounded-full bg-[color:var(--color-warning)] shrink-0" />
+          ) : null}
+          <span className="truncate">{fullText}</span>
         </span>
       </div>
     );

@@ -1,12 +1,12 @@
+import { compareDepartmentNames } from "@prd-lab/core/departments";
 import type { AccountUser, AdminAccountUser, DepartmentRef } from "@/lib/api-client";
 
 export const UNASSIGNED_DEPT_NAME = "未归属";
 
-const zhCollator = new Intl.Collator("zh-Hans-CN");
 const FORBIDDEN_DEPT_NAME_CHARS = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u;
 
 export function sortDepartmentsByName<T extends { name: string }>(departments: readonly T[]): T[] {
-  return [...departments].sort((a, b) => zhCollator.compare(a.name, b.name));
+  return [...departments].sort((a, b) => compareDepartmentNames(a.name, b.name));
 }
 
 export function validateDepartmentName(

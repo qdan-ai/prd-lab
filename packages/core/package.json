@@ -11,7 +11,8 @@
     "./db/schema": "./src/db/schema.ts",
     "./zip-utils": "./src/zip-utils/index.ts",
     "./renderers": "./src/renderers/registry.ts",
-    "./repo": "./src/repo/index.ts"
+    "./repo": "./src/repo/index.ts",
+    "./departments": "./src/departments.ts"
   },
   "scripts": {
     "typecheck": "tsc --noEmit",

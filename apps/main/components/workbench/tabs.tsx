@@ -91,9 +91,9 @@ function TabLink({ href, active, label, count, badge, onClick, testId }: TabLink
       <span className="text-[11px] tabular-nums text-ink-400">{count}</span>
       {badge ? (
         <span
-          className={`text-[10px] leading-4 px-1.5 rounded-full border font-medium max-w-[112px] truncate ${
+          className={`text-[10.5px] leading-4 px-1.5 rounded-full border font-medium max-w-[112px] truncate ${
             badge.tone === "accent"
-              ? "bg-[color:var(--color-accent-bg)] text-[color:var(--color-accent)] border-blue-200"
+              ? "bg-[color:var(--color-accent-bg)] text-[color:var(--color-accent)] border-[color:var(--color-accent)]/20"
               : "bg-ink-100 text-ink-600 border-ink-200"
           }`}
           title={badge.label}

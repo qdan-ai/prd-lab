@@ -80,20 +80,35 @@ export default async function ProjectsListPage({
   }
 
   // Fresh DB check aligned with apps/main/lib/auth/session.ts (defeats 60s JWT cache window).
-  const [dbUser] = await db
-    .select({
-      id: users.id,
-      name: users.name,
-      role: users.role,
-      departmentId: users.departmentId,
-      teamViewScope: users.teamViewScope,
-      archivedAt: users.archivedAt,
-      credentialVersion: users.credentialVersion,
-      passwordHash: users.passwordHash,
-    })
-    .from(users)
-    .where(eq(users.id, session.user.id))
-    .limit(1);
+  let dbUser: {
+    id: string;
+    name: string;
+    role: "admin" | "editor";
+    departmentId: string | null;
+    teamViewScope: "own_dept" | "custom" | "all";
+    archivedAt: Date | null;
+    credentialVersion: number;
+    passwordHash: string | null;
+  } | undefined;
+  try {
+    const [row] = await db
+      .select({
+        id: users.id,
+        name: users.name,
+        role: users.role,
+        departmentId: users.departmentId,
+        teamViewScope: users.teamViewScope,
+        archivedAt: users.archivedAt,
+        credentialVersion: users.credentialVersion,
+        passwordHash: users.passwordHash,
+      })
+      .from(users)
+      .where(eq(users.id, session.user.id))
+      .limit(1);
+    dbUser = row;
+  } catch {
+    return <AccountUnavailable path="/projects" />;
+  }
 
   if (
     !dbUser ||

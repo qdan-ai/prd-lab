@@ -360,7 +360,7 @@ export async function deleteDepartment(
         }
       }
 
-      // 5. 解绑归档用户与归档项目的 department_id
+      // 5. 解绑归档用户与归档项目的 department_id（先查 ID 再按 PK 更新，零归档时不碰二级索引 Gap Lock）
       if (archivedUserIds.length > 0) {
         await tx
           .update(users)
@@ -373,32 +373,56 @@ export async function deleteDepartment(
             ),
           );
       }
-      await tx
-        .update(projects)
-        .set({ departmentId: null })
+      const archivedProjectRows = await tx
+        .select({ id: projects.id })
+        .from(projects)
         .where(and(eq(projects.departmentId, did), isNotNull(projects.archivedAt)));
+      const archivedProjectIds = archivedProjectRows.map((r) => r.id).sort();
+      if (archivedProjectIds.length > 0) {
+        await tx
+          .update(projects)
+          .set({ departmentId: null })
+          .where(
+            and(
+              inArray(projects.id, archivedProjectIds),
+              eq(projects.departmentId, did),
+              isNotNull(projects.archivedAt),
+            ),
+          );
+      }
 
-      // 6. 清理额外可见部门行，并用加锁当前读消除 REPEATABLE READ 快照误降权
-      await tx
-        .delete(userVisibleDepartments)
-        .where(eq(userVisibleDepartments.departmentId, did));
-
-      if (affectedUvdUserIds.length > 0) {
-        const remainingRows = await tx
-          .selectDistinct({ userId: userVisibleDepartments.userId })
+      // 6. 清理额外可见部门行并消除双管理员并发死锁（零 dept_idx 范围 DELETE Gap Lock）及 REPEATABLE READ 误降权：
+      //    外层已持有 X(departments.did) 与 X(users.affectedUvdUserIds)，按升序逐用户加锁当前读该用户全部 uvd 行，
+      //    再用完整复合 PK 精确删除 (uid, did)（仅 LOCK_REC_NOT_GAP），最后仅对确无剩余行的 custom 用户回退 own_dept。
+      const sortedAffectedUvdUserIds = [...affectedUvdUserIds].sort();
+      const toDowngrade: string[] = [];
+      for (const affectedUid of sortedAffectedUvdUserIds) {
+        const currentRows = await tx
+          .select({ departmentId: userVisibleDepartments.departmentId })
           .from(userVisibleDepartments)
-          .where(inArray(userVisibleDepartments.userId, affectedUvdUserIds))
+          .where(eq(userVisibleDepartments.userId, affectedUid))
           .for("update");
-        const remainingSet = new Set(remainingRows.map((r) => r.userId));
-        const toDowngrade = affectedUvdUserIds.filter(
-          (uid) => lockedUsers.get(uid)?.teamViewScope === "custom" && !remainingSet.has(uid),
-        );
-        if (toDowngrade.length > 0) {
+        const hasTarget = currentRows.some((r) => r.departmentId === did);
+        if (hasTarget) {
           await tx
-            .update(users)
-            .set({ teamViewScope: "own_dept" })
-            .where(inArray(users.id, toDowngrade));
+            .delete(userVisibleDepartments)
+            .where(
+              and(
+                eq(userVisibleDepartments.userId, affectedUid),
+                eq(userVisibleDepartments.departmentId, did),
+              ),
+            );
         }
+        const remainingCount = currentRows.filter((r) => r.departmentId !== did).length;
+        if (remainingCount === 0 && lockedUsers.get(affectedUid)?.teamViewScope === "custom") {
+          toDowngrade.push(affectedUid);
+        }
+      }
+      if (toDowngrade.length > 0) {
+        await tx
+          .update(users)
+          .set({ teamViewScope: "own_dept" })
+          .where(inArray(users.id, toDowngrade));
       }
 
       // 7. 删除部门（ON DELETE RESTRICT 兜底防遗漏）

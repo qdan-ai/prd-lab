@@ -6,12 +6,16 @@ import type { WorkbenchSort } from "./types";
 interface WorkbenchState {
   /** Matches the current server-rendered request signature so SSR never leaks state across requests. */
   syncKey: string | null;
+  lastTab: "mine" | "team" | null;
   query: string;
   sort: WorkbenchSort;
   dept: string;
   owner: string;
   setQuery: (q: string) => void;
-  hydrate: (syncKey: string, next: { sort: WorkbenchSort; dept: string; owner: string }) => void;
+  hydrate: (
+    syncKey: string,
+    next: { tab: "mine" | "team"; sort: WorkbenchSort; dept: string; owner: string },
+  ) => void;
   updateFilters: (
     syncKey: string,
     next: Partial<{ sort: WorkbenchSort; dept: string; owner: string; query: string }>,
@@ -22,18 +26,22 @@ interface WorkbenchState {
 
 export const useWorkbenchSearchStore = create<WorkbenchState>((set, get) => ({
   syncKey: null,
+  lastTab: null,
   query: "",
   sort: "updated",
   dept: "",
   owner: "",
   setQuery: (query) => set({ query }),
   hydrate: (syncKey, next) =>
-    set({
+    set((state) => ({
       syncKey,
+      lastTab: next.tab,
+      // Clear stale query when navigating back from another route onto a different tab.
+      query: state.lastTab !== null && state.lastTab !== next.tab ? "" : state.query,
       sort: next.sort,
       dept: next.dept,
       owner: next.owner,
-    }),
+    })),
   updateFilters: (syncKey, next, fallback) => {
     const cur = get();
     const base =

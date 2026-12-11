@@ -99,8 +99,21 @@ export function WorkbenchTabPanel({
       prevTabRef.current = tab;
       setQuery("");
     }
-    hydrate(syncKey, { sort: initialSort, dept: initialDept, owner: initialOwner });
-  }, [tab, syncKey, initialSort, initialDept, initialOwner, hydrate, setQuery]);
+    // Prefer live window.location.search so browser Back hitting Next.js Router Cache
+    // never overwrites replaceState URL filters with stale SSR props.
+    const nextState =
+      typeof window !== "undefined"
+        ? normalizeUrlFilterState({
+            search: window.location.search,
+            tab,
+            canViewAllTeams,
+            visibleDepartments,
+            ownerOptions,
+            teamProjects: tab === "team" ? projects : [],
+          })
+        : { sort: initialSort, dept: initialDept, owner: initialOwner };
+    hydrate(syncKey, { tab, ...nextState });
+  }, [tab, syncKey, initialSort, initialDept, initialOwner, canViewAllTeams, visibleDepartments, ownerOptions, projects, hydrate, setQuery]);
 
   // Keep filter/sort state synchronized with browser back/forward navigation.
   useEffect(() => {
@@ -114,7 +127,7 @@ export function WorkbenchTabPanel({
         ownerOptions,
         teamProjects: tab === "team" ? projects : [],
       });
-      hydrate(syncKey, normalized);
+      hydrate(syncKey, { tab, ...normalized });
     };
     window.addEventListener("popstate", onPopState);
     return () => window.removeEventListener("popstate", onPopState);

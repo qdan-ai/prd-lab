@@ -277,6 +277,12 @@ async function main() {
 
         let targetScope = user.teamViewScope;
         let extraDeptIds = null;
+        if (entry.visibleDepartments && entry.visibleDepartments.length > 0 && entry.teamViewScope !== "custom") {
+          errors.push(
+            `${entry.rowLabel} (${user.name}): visibleDepartments provided without teamViewScope="custom" (explicitly set teamViewScope="custom" to avoid silent drop)`,
+          );
+          continue;
+        }
         if (entry.teamViewScope !== undefined) {
           if (!VALID_SCOPES.has(entry.teamViewScope)) {
             errors.push(`${entry.rowLabel} (${user.name}): invalid teamViewScope "${entry.teamViewScope}"`);
@@ -359,40 +365,98 @@ async function main() {
         await conn.execute("INSERT IGNORE INTO `departments` (`id`, `name`) VALUES (?, ?)", [d.id, d.name]);
       }
 
+      // 严守全局锁序 DAG：departments (PK 升序逐行 FOR UPDATE) -> users (PK 升序逐行 FOR UPDATE) -> uvd / projects
+      const deptIdsToLock = [...new Set(
+        userPlans.flatMap((p) => [
+          ...(p.targetDeptId ? [p.targetDeptId] : []),
+          ...(p.extraDeptIds ?? []),
+        ]),
+      )].sort();
+      for (const did of deptIdsToLock) {
+        const [dRows] = await conn.execute("SELECT `id` FROM `departments` WHERE `id` = ? LIMIT 1 FOR UPDATE", [did]);
+        if (dRows.length === 0) {
+          throw new Error(`Department ${did} was deleted concurrently during apply`);
+        }
+      }
+
+      const lockedUsers = new Map();
+      const userIdsToLock = [...new Set(userPlans.map((p) => p.user.id))].sort();
+      for (const uid of userIdsToLock) {
+        const [uRows] = await conn.execute(
+          "SELECT `id`, `name`, `role`, `department_id` AS departmentId, `team_view_scope` AS teamViewScope, `archived_at` AS archivedAt FROM `users` WHERE `id` = ? LIMIT 1 FOR UPDATE",
+          [uid],
+        );
+        if (uRows.length === 0 || uRows[0].archivedAt !== null) {
+          throw new Error(`User ${uid} is missing or archived concurrently during apply`);
+        }
+        lockedUsers.set(uid, uRows[0]);
+      }
+
       let totalMigrated = 0;
       for (const p of userPlans) {
-        if (p.deptChanged) {
-          await conn.execute("UPDATE `users` SET `department_id` = ? WHERE `id` = ?", [p.targetDeptId, p.user.id]);
-          if (p.targetDeptId !== null) {
-            await conn.execute(
-              "DELETE FROM `user_visible_departments` WHERE `user_id` = ? AND `department_id` = ?",
-              [p.user.id, p.targetDeptId],
-            );
-          }
+        const current = lockedUsers.get(p.user.id);
+        if (p.shouldMigrate && current.departmentId !== null) {
+          throw new Error(
+            `User "${current.name}" (${current.id}) was already assigned a department concurrently; aborting to preserve P3 non-transfer invariant`,
+          );
         }
-        if (p.shouldMigrate && p.targetDeptId !== null) {
+        const effectiveDeptId = p.deptChanged ? p.targetDeptId : current.departmentId;
+
+        if (p.deptChanged && effectiveDeptId !== current.departmentId) {
+          await conn.execute("UPDATE `users` SET `department_id` = ? WHERE `id` = ?", [effectiveDeptId, current.id]);
+        }
+        if (p.shouldMigrate && effectiveDeptId !== null) {
           const [res] = await conn.execute(
             "UPDATE `projects` SET `department_id` = ? WHERE `owner_id` = ? AND `department_id` IS NULL AND `archived_at` IS NULL",
-            [p.targetDeptId, p.user.id],
+            [effectiveDeptId, current.id],
           );
           totalMigrated += Number(res.affectedRows ?? 0);
         }
+
+        // 基于加锁后的当前行计算目标 uvd 集合，并按完整复合 PK 精确差量删增（零空表 Gap Lock）
+        const [existingUvdRows] = await conn.execute(
+          "SELECT `department_id` AS departmentId FROM `user_visible_departments` WHERE `user_id` = ? FOR UPDATE",
+          [current.id],
+        );
+        const existingUvdSet = new Set(existingUvdRows.map((r) => r.departmentId));
+
         if (p.scopeChanged) {
-          await conn.execute("UPDATE `users` SET `team_view_scope` = ? WHERE `id` = ?", [p.targetScope, p.user.id]);
-          await conn.execute("DELETE FROM `user_visible_departments` WHERE `user_id` = ?", [p.user.id]);
-          for (const did of p.extraDeptIds ?? []) {
-            await conn.execute(
-              "INSERT IGNORE INTO `user_visible_departments` (`user_id`, `department_id`) VALUES (?, ?)",
-              [p.user.id, did],
-            );
+          if (current.role === "admin" && p.targetScope !== "own_dept") {
+            throw new Error(`User "${current.name}" became admin concurrently; cannot change admin team_view_scope`);
           }
-        } else if (p.deptChanged && p.user.teamViewScope === "custom" && p.targetDeptId !== null) {
-          const [rem] = await conn.execute(
-            "SELECT `department_id` FROM `user_visible_departments` WHERE `user_id` = ? LIMIT 1 FOR UPDATE",
-            [p.user.id],
+          const desiredSet = new Set(
+            p.targetScope === "custom"
+              ? (p.extraDeptIds ?? []).filter((did) => did !== effectiveDeptId)
+              : [],
           );
-          if (rem.length === 0) {
-            await conn.execute("UPDATE `users` SET `team_view_scope` = 'own_dept' WHERE `id` = ?", [p.user.id]);
+          if (p.targetScope === "custom" && desiredSet.size === 0) {
+            throw new Error(`User "${current.name}" has no extra departments left for custom scope`);
+          }
+          await conn.execute("UPDATE `users` SET `team_view_scope` = ? WHERE `id` = ?", [p.targetScope, current.id]);
+          for (const did of [...existingUvdSet].sort()) {
+            if (!desiredSet.has(did)) {
+              await conn.execute(
+                "DELETE FROM `user_visible_departments` WHERE `user_id` = ? AND `department_id` = ?",
+                [current.id, did],
+              );
+            }
+          }
+          for (const did of [...desiredSet].sort()) {
+            if (!existingUvdSet.has(did)) {
+              await conn.execute(
+                "INSERT INTO `user_visible_departments` (`user_id`, `department_id`) VALUES (?, ?)",
+                [current.id, did],
+              );
+            }
+          }
+        } else if (effectiveDeptId !== null && existingUvdSet.has(effectiveDeptId)) {
+          await conn.execute(
+            "DELETE FROM `user_visible_departments` WHERE `user_id` = ? AND `department_id` = ?",
+            [current.id, effectiveDeptId],
+          );
+          const remaining = [...existingUvdSet].filter((did) => did !== effectiveDeptId);
+          if (current.teamViewScope === "custom" && remaining.length === 0) {
+            await conn.execute("UPDATE `users` SET `team_view_scope` = 'own_dept' WHERE `id` = ?", [current.id]);
           }
         }
       }

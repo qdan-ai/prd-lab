@@ -55,12 +55,6 @@ export async function getCollabMembership(projectId: string, userId: string): Pr
   return { status: "none" };
 }
 
-/** 站内在线读：未归档且（team 可见，或当前有效成员）。站点管理员不例外。 */
-export function canReadCollabOnline(project: CollabProjectRow, membership: CollabMembership): boolean {
-  if (project.archivedAt) return false;
-  return project.visibility === "team" || membership.status === "member";
-}
-
 /** Git 拉取与推送的前提：当前有效成员（team 非成员也不行）。 */
 export function canUseCollabGit(project: CollabProjectRow, membership: CollabMembership): boolean {
   return !project.archivedAt && project.repoStatus === "ready" && membership.status === "member";

@@ -1,5 +1,4 @@
-import { and, eq, isNull } from "drizzle-orm";
-import { canReadProject, db, users } from "@prd-lab/core";
+import { canReadProject } from "@prd-lab/core";
 
 type PreviewIdentity = { kind: "user" | "share"; sub: string; origin?: string };
 
@@ -8,18 +7,19 @@ type PreviewIdentity = { kind: "user" | "share"; sub: string; origin?: string };
  *
  * Share identities pass: share tokens are issued only after the main site's getShareSession check, and every
  * reissue goes back through it, so revocation or a password change takes effect at the next reissue.
- * Private visibility only limits account (user) identities.
+ * Share links are independent of department and visibility rules.
+ *
+ * User identities are always rechecked via `canReadProject`, which enforces both active viewer account
+ * (`_pa_viewer.archived_at IS NULL`) and Scheme A department/visibility/membership readability.
  */
 export async function privatePreviewDenial(
   project: { id: string; visibility: "team" | "private" },
   identity: PreviewIdentity,
   document: boolean,
 ): Promise<Response | null> {
-  if (project.visibility === "team" || identity.kind === "share") return null;
-  // Preview credentials are independent of password changes, but never outlive the account itself.
-  const [account] = await db.select({ id: users.id }).from(users)
-    .where(and(eq(users.id, identity.sub), isNull(users.archivedAt))).limit(1);
-  if (account && await canReadProject(project.id, identity.sub)) return null;
+  if (identity.kind === "share") return null;
+  // Preview credentials are independent of password changes, but never outlive the account or current DB read scope.
+  if (await canReadProject(project.id, identity.sub)) return null;
   if (!document) return new Response("not found", { status: 404 });
   // Origin is signed, never a query-string redirect destination. Escape it for the HTML attribute.
   const origin = identity.origin;

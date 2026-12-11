@@ -1,11 +1,11 @@
 import { AuthenticationUnavailableError } from "@/lib/auth/errors";
 import { and, desc, eq, inArray, isNull, max, ne, or, sql as drizzleSql } from "drizzle-orm";
-import { db, isCollabEnabled, projectMembers, projectReadableBy, notTeamVersion, projects, snapshotInAudience, snapshots, versions, users } from "@prd-lab/core";
+import { db, departments, isCollabEnabled, projectMembers, projectReadableBy, notTeamVersion, projects, snapshotInAudience, snapshots, versions, users } from "@prd-lab/core";
 import { collabRequiresNewClient } from "@/lib/collab/legacy-guard";
 import { getSession, type Session } from "@/lib/api/auth-guard";
 import { canEditProject, canChangeProjectVisibility } from "@/lib/api/owner-check";
 import { errorResponse } from "@/lib/api/errors";
-import { isPgError, PG_FOREIGN_KEY_VIOLATION, PG_UNIQUE_VIOLATION } from "@/lib/api/pg-errors";
+import { extractSqlMessage, isPgError, PG_FOREIGN_KEY_VIOLATION, PG_UNIQUE_VIOLATION } from "@/lib/api/pg-errors";
 import { insertReturning } from "@/lib/db/insert-returning";
 
 export async function GET(request: Request) {
@@ -67,44 +67,92 @@ export async function POST(request: Request) {
     if (sameName) return collabRequiresNewClient();
   }
 
-  try {
-    // S17：项目与方案解耦——只建 project，不再自动建第一个 version。
-    // 项目可处于「0 方案」状态，由 /projects/[pid] 落地页渲染空状态引导新建方案。
-    const project = await insertReturning(db, projects, {
-      name: parsed.name,
-      ownerId: session.userId,
-      visibility: parsed.visibility,
-    });
-
-    return Response.json({ project }, { status: 201 });
-  } catch (e: unknown) {
-    if (isPgError(e, PG_UNIQUE_VIOLATION)) {
-      return errorResponse("name_conflict", "project name already exists");
-    }
-    // owner_id FK 违例 = session.userId 已不在 users 表（dev truncate 或外部删）
-    // 不等 60s lazy verify，直接 401，前端 toast → 用户重登
-    if (isPgError(e, PG_FOREIGN_KEY_VIOLATION)) {
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const [creator] = await db
+      .select({ departmentId: users.departmentId, archivedAt: users.archivedAt })
+      .from(users)
+      .where(eq(users.id, session.userId))
+      .limit(1);
+    if (!creator || creator.archivedAt) {
       return errorResponse("unauthorized", "登入态失效，请重新登入");
     }
-    // dev 暴露 stack 便于排查；prod 走 throw 让 Next.js 默认 500 handler
-    if (process.env.NODE_ENV !== "production") {
-      console.error("[POST /projects] internal error", e);
-      const err = e as { message?: string; stack?: string; code?: string };
-      return Response.json(
-        {
-          error_code: "internal_error",
-          message: err.message ?? "unknown",
-          stack: err.stack?.split("\n").slice(0, 6).join("\n"),
-          pgCode: err.code,
-        },
-        { status: 500 },
-      );
+
+    try {
+      // S17：项目与方案解耦——只建 project，不再自动建第一个 version。
+      // v4.1 §3.7：事务首句按 departments → users DAG 前锁，并固化创建者当前 department_id。
+      const project = await db.transaction(async (tx) => {
+        if (creator.departmentId !== null) {
+          const locked = await tx.execute(
+            drizzleSql`SELECT id FROM ${departments} WHERE id = ${creator.departmentId} LIMIT 1 LOCK IN SHARE MODE`,
+          );
+          if (!firstRow(locked)) throw new RetryDepartmentPreLockError();
+        } else {
+          const locked = await tx.execute(
+            drizzleSql`SELECT department_id, archived_at FROM ${users} WHERE id = ${session.userId} LIMIT 1 LOCK IN SHARE MODE`,
+          );
+          const row = firstRow(locked);
+          if (!row || row.archived_at != null) throw new CreatorUnauthorizedError();
+          if (row.department_id != null) throw new RetryDepartmentPreLockError();
+        }
+
+        return insertReturning(tx, projects, {
+          name: parsed.name,
+          ownerId: session.userId,
+          visibility: parsed.visibility,
+          departmentId: creator.departmentId,
+        });
+      });
+
+      return Response.json({ project }, { status: 201 });
+    } catch (e: unknown) {
+      if (e instanceof CreatorUnauthorizedError) {
+        return errorResponse("unauthorized", "登入态失效，请重新登入");
+      }
+      if (e instanceof RetryDepartmentPreLockError) {
+        if (attempt === 0) continue;
+        return errorResponse("authentication_unavailable", "部门状态正在变更，请稍后重试", { retryable: true });
+      }
+      if (isPgError(e, PG_UNIQUE_VIOLATION)) {
+        return errorResponse("name_conflict", "project name already exists");
+      }
+      if (isPgError(e, PG_FOREIGN_KEY_VIOLATION)) {
+        // 1452 反选：仅 projects_department_id 外键走重试 / 503，绝不误报 401；其余 users 外键维持 401
+        if (extractSqlMessage(e).includes(PROJECTS_DEPT_FK_NAME)) {
+          if (attempt === 0) continue;
+          return errorResponse("authentication_unavailable", "部门状态正在变更，请稍后重试", { retryable: true });
+        }
+        return errorResponse("unauthorized", "登入态失效，请重新登入");
+      }
+      // dev 暴露 stack 便于排查；prod 走 throw 让 Next.js 默认 500 handler
+      if (process.env.NODE_ENV !== "production") {
+        console.error("[POST /projects] internal error", e);
+        const err = e as { message?: string; stack?: string; code?: string };
+        return Response.json(
+          {
+            error_code: "internal_error",
+            message: err.message ?? "unknown",
+            stack: err.stack?.split("\n").slice(0, 6).join("\n"),
+            pgCode: err.code,
+          },
+          { status: 500 },
+        );
+      }
+      throw e;
     }
-    throw e;
   }
+  return errorResponse("authentication_unavailable", "部门状态正在变更，请稍后重试", { retryable: true });
 }
 
 // ---- helpers ----
+
+const PROJECTS_DEPT_FK_NAME = "projects_department_id_departments_id_fk";
+class RetryDepartmentPreLockError extends Error {}
+class CreatorUnauthorizedError extends Error {}
+
+function firstRow(result: unknown): Record<string, unknown> | undefined {
+  const rows = Array.isArray(result) ? result[0] : undefined;
+  return Array.isArray(rows) ? (rows[0] as Record<string, unknown> | undefined) : undefined;
+}
 
 function parseCreateBody(body: unknown):
   | { ok: true; name: string; visibility: "private" | "team" }
@@ -140,27 +188,35 @@ async function getProjectList(userId: string, includeCollab: boolean) {
  * 返回 [{ id, name, visibility, ownedByMe, versions: [...] }]
  * S1 因无 snapshot，latest_snapshot / current_snapshot_seq / active_count 暂为 null/0
  */
-async function getSwitcherView(session: Pick<Session, "userId" | "isAdmin">, includeCollab: boolean) {
+async function getSwitcherView(session: Pick<Session, "userId">, includeCollab: boolean) {
   const userId = session.userId;
-  const visibleProjects = await db
-    .select({
-      id: projects.id,
-      name: projects.name,
-      visibility: projects.visibility,
-      ownerId: projects.ownerId,
-      kind: projects.kind,
-    })
-    .from(projects)
-    .where(
-      and(
-        isNull(projects.archivedAt),
-        projectReadableBy(userId),
-        includeCollab ? undefined : ne(projects.kind, "collab"),
-      ),
-    )
-    .orderBy(projects.name);
+  const [viewerRows, visibleProjects] = await Promise.all([
+    db
+      .select({ role: users.role })
+      .from(users)
+      .where(and(eq(users.id, userId), isNull(users.archivedAt)))
+      .limit(1),
+    db
+      .select({
+        id: projects.id,
+        name: projects.name,
+        visibility: projects.visibility,
+        ownerId: projects.ownerId,
+        kind: projects.kind,
+      })
+      .from(projects)
+      .where(
+        and(
+          isNull(projects.archivedAt),
+          projectReadableBy(userId),
+          includeCollab ? undefined : ne(projects.kind, "collab"),
+        ),
+      )
+      .orderBy(projects.name),
+  ]);
 
   if (visibleProjects.length === 0) return [];
+  const freshSession = { userId, isAdmin: viewerRows[0]?.role === "admin" };
 
   const projectIds = visibleProjects.map((p) => p.id);
   const allVersions = await db
@@ -267,8 +323,8 @@ async function getSwitcherView(session: Pick<Session, "userId" | "isAdmin">, inc
     visibility: p.visibility,
     kind: p.kind,
     ownedByMe: p.ownerId === userId,
-    canManage: canEditProject(p, session),
-    canChangeVisibility: canChangeProjectVisibility(p, session, p.visibility === "team" ? "private" : "team"),
+    canManage: canEditProject(p, freshSession),
+    canChangeVisibility: canChangeProjectVisibility(p, freshSession, p.visibility === "team" ? "private" : "team"),
     versions: (versionsByProject.get(p.id) ?? []).map((v) => ({
       id: v.id,
       name: v.name,

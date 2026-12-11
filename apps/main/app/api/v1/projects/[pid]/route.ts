@@ -1,3 +1,5 @@
+import { AccountError } from "@/lib/auth/account-errors";
+import { lockAccountUsers, requireLockedAccountSession } from "@/lib/auth/account-session";
 import { AuthenticationUnavailableError } from "@/lib/auth/errors";
 import { projectReadableBy } from "@prd-lab/core";
 import { and, eq, isNull } from "drizzle-orm";
@@ -57,15 +59,21 @@ export async function PATCH(request: Request, { params }: Ctx) {
 
   try {
     return await db.transaction(async (tx) => {
+      // Lock order: users → projects (prevents deadlock with migrateUnassignedProjects),
+      // and check live DB role/archived/credentialVersion (closes 60s JWT cache window).
+      const lockedUsers = await lockAccountUsers(tx, [session.userId]);
+      const lockedUser = await requireLockedAccountSession(tx, session, lockedUsers.get(session.userId));
+      const freshSession = { userId: lockedUser.id, isAdmin: lockedUser.role === "admin" };
+
       // Serialize visibility decisions with concurrent PATCH/DELETE; no stale preflight authorization.
       const [project] = await tx.select().from(projects)
         .where(and(eq(projects.id, pid), isNull(projects.archivedAt))).for("update");
       if (!project) return errorResponse("not_found");
-      if (update.fields.name !== undefined && !canEditProject(project, session)) {
+      if (update.fields.name !== undefined && !canEditProject(project, freshSession)) {
         return errorResponse("not_owner");
       }
       if (update.fields.visibility !== undefined &&
-          !canChangeProjectVisibility(project, session, update.fields.visibility)) {
+          !canChangeProjectVisibility(project, freshSession, update.fields.visibility)) {
         return errorResponse("not_owner");
       }
       await tx.update(projects).set(update.fields)
@@ -74,6 +82,9 @@ export async function PATCH(request: Request, { params }: Ctx) {
       return Response.json(updated);
     });
   } catch (e: unknown) {
+    if (e instanceof AccountError) {
+      return errorResponse(e.code, e.message, e.details);
+    }
     if (isPgError(e, PG_UNIQUE_VIOLATION)) {
       return errorResponse("name_conflict", "project name already exists");
     }

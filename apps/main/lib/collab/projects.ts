@@ -1,15 +1,17 @@
 import { randomUUID } from "node:crypto";
-import { and, eq, inArray, isNull, or, sql } from "drizzle-orm";
+import { and, eq, inArray, isNull, sql } from "drizzle-orm";
 import {
   COLLAB_CONTRACT_VERSION,
   COLLAB_FIELD_LIMITS,
   collabRepos,
   collabVersions,
   db,
+  departments,
   GIT_HTTP_PREFIX,
   idempotencyKeys,
   isUuid,
   projectMembers,
+  projectReadableBy,
   projects,
   users,
   versions,
@@ -17,7 +19,7 @@ import {
   type CollabRole,
 } from "@prd-lab/core";
 import type { Session } from "@/lib/api/auth-guard";
-import { isPgError, PG_FOREIGN_KEY_VIOLATION, PG_UNIQUE_VIOLATION } from "@/lib/api/pg-errors";
+import { extractSqlMessage, isPgError, PG_FOREIGN_KEY_VIOLATION, PG_UNIQUE_VIOLATION } from "@/lib/api/pg-errors";
 import { gateway, GatewayRpcError } from "./gateway-client";
 import { CollabError, loadReadableProject, officialOf, readJsonBody, type ProjectAccess } from "./service";
 
@@ -64,12 +66,8 @@ export async function projectView(access: ProjectAccess, origin: string): Promis
   });
 }
 
-/** GET /projects：当前用户站内可读的协同项目（team 可见、或当前成员）。 */
+/** GET /projects：当前用户站内可读的协同项目（与主站 projectReadableBy 同一口径）。 */
 export async function listProjects(session: Session, origin: string): Promise<CollabProject[]> {
-  const memberOf = db
-    .select({ projectId: projectMembers.projectId })
-    .from(projectMembers)
-    .where(and(eq(projectMembers.userId, session.userId), isNull(projectMembers.removedAt)));
   const rows = await db
     .select({
       id: projects.id,
@@ -81,13 +79,7 @@ export async function listProjects(session: Session, origin: string): Promise<Co
     })
     .from(projects)
     .leftJoin(collabRepos, eq(collabRepos.projectId, projects.id))
-    .where(
-      and(
-        eq(projects.kind, "collab"),
-        isNull(projects.archivedAt),
-        or(eq(projects.visibility, "team"), inArray(projects.id, memberOf)),
-      ),
-    )
+    .where(and(eq(projects.kind, "collab"), projectReadableBy(session.userId)))
     .orderBy(sql`${projects.createdAt} DESC`);
   if (rows.length === 0) return [];
   const ids = rows.map((r) => r.id);
@@ -122,13 +114,23 @@ export async function listProjects(session: Session, origin: string): Promise<Co
 }
 
 const idemKey = (requestId: string) => `collab:create:${requestId}`;
+const PROJECTS_DEPT_FK_NAME = "projects_department_id_departments_id_fk";
+class RetryDepartmentPreLockError extends Error {}
+class CreatorUnauthorizedError extends Error {}
+
+function firstRow(result: unknown): Record<string, unknown> | undefined {
+  const rows = Array.isArray(result) ? result[0] : undefined;
+  return Array.isArray(rows) ? (rows[0] as Record<string, unknown> | undefined) : undefined;
+}
 
 /**
- * POST /projects（设计 T6a）：
- *   1. SQL 事务：幂等记录（collab:create:<requestId>）→ projects(kind=collab) → project_members(lead) → 系统方案 → collab_repos(initializing)
- *   2. RPC gateway init（建库、写配置、写空初始提交；gateway 侧幂等）
- *   3. 成功 → ready；失败 → failed（项目显示「初始化失败，可重试」）
- * 同一 requestId 重放：返回同一项目；未 ready 时再试一次第 2 步。
+ * POST /projects（设计 T6a + v4.1 §3.7）：
+ *   1. 事务前校验创建者未归档且已设个人密码，读取当前 department_id
+ *   2. SQL 事务：前锁（departments / users LOCK IN SHARE MODE，严守 departments → users DAG）
+ *      → 幂等记录（collab:create:<requestId>）→ projects(kind=collab, department_id) → project_members(lead) → 系统方案 → collab_repos(initializing)
+ *   3. RPC gateway init（建库、写配置、写空初始提交；gateway 侧幂等）
+ *   4. 成功 → ready；失败 → failed（项目显示「初始化失败，可重试」）
+ * 同一 requestId 重放：返回同一项目；未 ready 时再试一次第 3 步。
  */
 export async function createProject(session: Session, request: Request, origin: string): Promise<Response> {
   const body = await readJsonBody(request);
@@ -143,9 +145,13 @@ export async function createProject(session: Session, request: Request, origin: 
     throw new CollabError("validation_error", "requestId required (1..64 chars of A-Z a-z 0-9 _ . : -)");
   }
 
-  const [user] = await db.select({ passwordHash: users.passwordHash }).from(users).where(eq(users.id, session.userId)).limit(1);
-  if (!user) throw new CollabError("unauthorized");
-  if (user.passwordHash === null) {
+  const [initialUser] = await db
+    .select({ departmentId: users.departmentId, archivedAt: users.archivedAt, passwordHash: users.passwordHash })
+    .from(users)
+    .where(eq(users.id, session.userId))
+    .limit(1);
+  if (!initialUser || initialUser.archivedAt) throw new CollabError("unauthorized");
+  if (initialUser.passwordHash === null) {
     throw new CollabError("personal_password_required", "请先设置个人密码后再新建协同项目");
   }
 
@@ -153,31 +159,84 @@ export async function createProject(session: Session, request: Request, origin: 
   if (replay) return finishInit(replay, session, origin, 200);
 
   const projectId = randomUUID();
-  try {
-    await db.transaction(async (tx) => {
-      await tx.insert(idempotencyKeys).values({ key: idemKey(requestId), userId: session.userId, responseJson: { projectId } });
-      await tx.insert(projects).values({ id: projectId, name, ownerId: session.userId, visibility, kind: "collab" });
-      await tx.insert(projectMembers).values({ id: randomUUID(), projectId, userId: session.userId, role: "lead", addedBy: session.userId });
-      await tx.insert(versions).values({
-        id: randomUUID(),
-        projectId,
-        name: COLLAB_SYSTEM_VERSION_NAME,
-        seqNo: 1,
-        createdBy: session.userId,
-      });
-      await tx.insert(collabRepos).values({ projectId, status: "initializing" });
-    });
-  } catch (e) {
-    if (isPgError(e, PG_UNIQUE_VIOLATION)) {
-      // 并发重放同一 requestId：另一请求已建好
-      const again = await findCreateReplay(requestId, session.userId);
-      if (again) return finishInit(again, session, origin, 200);
-      throw new CollabError("name_conflict", "project name already exists");
+  let creator = initialUser;
+  for (let attempt = 0; attempt < 2; attempt++) {
+    if (attempt > 0) {
+      const [freshUser] = await db
+        .select({ departmentId: users.departmentId, archivedAt: users.archivedAt, passwordHash: users.passwordHash })
+        .from(users)
+        .where(eq(users.id, session.userId))
+        .limit(1);
+      if (!freshUser || freshUser.archivedAt) throw new CollabError("unauthorized");
+      if (freshUser.passwordHash === null) {
+        throw new CollabError("personal_password_required", "请先设置个人密码后再新建协同项目");
+      }
+      creator = freshUser;
     }
-    if (isPgError(e, PG_FOREIGN_KEY_VIOLATION)) throw new CollabError("unauthorized", "登入态失效，请重新登入");
-    throw e;
+
+    try {
+      await db.transaction(async (tx) => {
+        // 事务首句（必须在包含 idempotency_keys 在内的任何 INSERT 之前）：
+        if (creator.departmentId !== null) {
+          const locked = await tx.execute(
+            sql`SELECT id FROM ${departments} WHERE id = ${creator.departmentId} LIMIT 1 LOCK IN SHARE MODE`,
+          );
+          if (!firstRow(locked)) throw new RetryDepartmentPreLockError();
+        } else {
+          const locked = await tx.execute(
+            sql`SELECT department_id, archived_at FROM ${users} WHERE id = ${session.userId} LIMIT 1 LOCK IN SHARE MODE`,
+          );
+          const row = firstRow(locked);
+          if (!row || row.archived_at != null) throw new CreatorUnauthorizedError();
+          if (row.department_id != null) throw new RetryDepartmentPreLockError();
+        }
+
+        await tx.insert(idempotencyKeys).values({ key: idemKey(requestId), userId: session.userId, responseJson: { projectId } });
+        await tx.insert(projects).values({
+          id: projectId,
+          name,
+          ownerId: session.userId,
+          visibility,
+          kind: "collab",
+          departmentId: creator.departmentId,
+        });
+        await tx.insert(projectMembers).values({ id: randomUUID(), projectId, userId: session.userId, role: "lead", addedBy: session.userId });
+        await tx.insert(versions).values({
+          id: randomUUID(),
+          projectId,
+          name: COLLAB_SYSTEM_VERSION_NAME,
+          seqNo: 1,
+          createdBy: session.userId,
+        });
+        await tx.insert(collabRepos).values({ projectId, status: "initializing" });
+      });
+      return finishInit(projectId, session, origin, 201, requestId);
+    } catch (e) {
+      if (e instanceof CreatorUnauthorizedError) {
+        throw new CollabError("unauthorized", "登入态失效，请重新登入");
+      }
+      if (e instanceof RetryDepartmentPreLockError) {
+        if (attempt === 0) continue;
+        throw new CollabError("authentication_unavailable", "部门状态正在变更，请稍后重试", { retryable: true });
+      }
+      if (isPgError(e, PG_UNIQUE_VIOLATION)) {
+        // 并发重放同一 requestId：另一请求已建好
+        const again = await findCreateReplay(requestId, session.userId);
+        if (again) return finishInit(again, session, origin, 200);
+        throw new CollabError("name_conflict", "project name already exists");
+      }
+      if (isPgError(e, PG_FOREIGN_KEY_VIOLATION)) {
+        // 1452 反选：projects_department_id 并发冲突绝不误报 401（防止 PM Studio 清空有效令牌）
+        if (extractSqlMessage(e).includes(PROJECTS_DEPT_FK_NAME)) {
+          if (attempt === 0) continue;
+          throw new CollabError("authentication_unavailable", "部门状态正在变更，请稍后重试", { retryable: true });
+        }
+        throw new CollabError("unauthorized", "登入态失效，请重新登入");
+      }
+      throw e;
+    }
   }
-  return finishInit(projectId, session, origin, 201, requestId);
+  throw new CollabError("authentication_unavailable", "部门状态正在变更，请稍后重试", { retryable: true });
 }
 
 async function findCreateReplay(requestId: string, userId: string): Promise<string | null> {

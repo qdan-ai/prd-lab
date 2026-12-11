@@ -1,4 +1,5 @@
-import { canReadProject } from "@prd-lab/core";
+import { and, eq, isNull } from "drizzle-orm";
+import { canReadProject, db, users } from "@prd-lab/core";
 import {
   asRepoProject,
   findProjectForRepo,
@@ -111,8 +112,14 @@ export async function requireRepoAgentPromptAccess(
   const access = await getTeamAccess(pid, session.userId);
   if (access?.enabled) {
     if (access.role === null) return errorResponse("not_owner");
-  } else if (repo.ownerId !== session.userId && !(session.isAdmin && repo.visibility === "team")) {
-    return errorResponse("not_owner");
+  } else if (repo.ownerId !== session.userId) {
+    if (repo.visibility !== "team") return errorResponse("not_owner");
+    const [viewer] = await db
+      .select({ role: users.role })
+      .from(users)
+      .where(and(eq(users.id, session.userId), isNull(users.archivedAt)))
+      .limit(1);
+    if (viewer?.role !== "admin") return errorResponse("not_owner");
   }
   return repo;
 }

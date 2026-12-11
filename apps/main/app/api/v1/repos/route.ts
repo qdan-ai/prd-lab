@@ -1,11 +1,11 @@
 import { AuthenticationUnavailableError } from "@/lib/auth/errors";
-import { createRepoProject, listRepoProjects } from "@prd-lab/core/repo";
+import { createRepoProject, listRepoProjects, RepoError } from "@prd-lab/core/repo";
 import { getSession } from "@/lib/api/auth-guard";
 import { canEditProject } from "@/lib/api/owner-check";
 import { errorResponse } from "@/lib/api/errors";
-import { isPgError, PG_FOREIGN_KEY_VIOLATION, PG_UNIQUE_VIOLATION } from "@/lib/api/pg-errors";
+import { extractSqlMessage, isPgError, PG_FOREIGN_KEY_VIOLATION, PG_UNIQUE_VIOLATION } from "@/lib/api/pg-errors";
 import { requestOrigin } from "@/lib/api/request-origin";
-import { shareUrl } from "@/lib/repo/route-helpers";
+import { repoErrorResponse, shareUrl } from "@/lib/repo/route-helpers";
 
 /**
  * GET /api/v1/repos
@@ -71,10 +71,16 @@ export async function POST(request: Request) {
       { status: 201 },
     );
   } catch (e) {
+    if (e instanceof RepoError) {
+      return repoErrorResponse(e);
+    }
     if (isPgError(e, PG_UNIQUE_VIOLATION)) {
       return errorResponse("name_conflict", "project name already exists");
     }
     if (isPgError(e, PG_FOREIGN_KEY_VIOLATION)) {
+      if (extractSqlMessage(e).includes("projects_department_id_departments_id_fk")) {
+        return errorResponse("authentication_unavailable", "部门状态正在变更，请稍后重试", { retryable: true });
+      }
       return errorResponse("unauthorized", "登入态失效，请重新登入");
     }
     throw e;

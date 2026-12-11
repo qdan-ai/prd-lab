@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
-import { and, count, desc, eq, inArray, isNull } from "drizzle-orm";
+import { and, count, desc, eq, inArray, isNull, sql } from "drizzle-orm";
 import { db } from "../db/client";
-import { projects, repoState, repoVersions, shareLinks, versions } from "../db/schema";
+import { departments, projects, repoState, repoVersions, shareLinks, users, versions } from "../db/schema";
 
 /** 仓库服务层的业务错误；路由层按 code 映射成 HTTP 错误响应。 */
 export class RepoError extends Error {
@@ -13,7 +13,9 @@ export class RepoError extends Error {
       | "blobs_missing"
       | "unsupported_format"
       | "discussions_not_allowed"
-      | "team_managed",
+      | "team_managed"
+      | "unauthorized"
+      | "authentication_unavailable",
     message?: string,
     readonly details?: Record<string, unknown>,
   ) {
@@ -29,12 +31,50 @@ export type RepoProject = {
   name: string;
   ownerId: string;
   visibility: "private" | "team";
+  /** 项目所属部门（新建时固化创建者当前部门；可选字段以兼容既有测试桩） */
+  departmentId?: string | null;
   /** 系统方案 id：快照、文件、分享链接挂在它下面 */
   versionId: string;
 };
 
+const PROJECTS_DEPT_FK_NAME = "projects_department_id_departments_id_fk";
+const MYSQL_FK_VIOLATION_ERRNO = 1452;
+
+class RetryDepartmentPreLockError extends Error {}
+
+function firstRow(result: unknown): Record<string, unknown> | undefined {
+  const rows = Array.isArray(result) ? result[0] : undefined;
+  return Array.isArray(rows) ? (rows[0] as Record<string, unknown> | undefined) : undefined;
+}
+
+function isMysqlFkViolation(e: unknown): boolean {
+  let cur: unknown = e;
+  for (let i = 0; i < 6 && cur != null; i++) {
+    if (typeof cur === "object" && cur !== null) {
+      if ((cur as { errno?: unknown }).errno === MYSQL_FK_VIOLATION_ERRNO) return true;
+    }
+    cur = typeof cur === "object" && cur !== null ? (cur as { cause?: unknown }).cause : undefined;
+  }
+  return false;
+}
+
+function extractMysqlMessage(e: unknown): string {
+  const parts: string[] = [];
+  let cur: unknown = e;
+  for (let i = 0; i < 6 && cur != null; i++) {
+    if (typeof cur === "object" && cur !== null) {
+      const obj = cur as { sqlMessage?: unknown; message?: unknown };
+      if (typeof obj.sqlMessage === "string" && obj.sqlMessage) parts.push(obj.sqlMessage);
+      if (typeof obj.message === "string" && obj.message) parts.push(obj.message);
+    }
+    cur = typeof cur === "object" && cur !== null ? (cur as { cause?: unknown }).cause : undefined;
+  }
+  return parts.join(" ");
+}
+
 /**
- * 一个事务内建仓库项目：项目（kind=repo）+ 系统方案 + repo_state。
+ * 一个事务内建仓库项目：项目（kind=repo，自动固化创建者当前 department_id）+ 系统方案 + repo_state。
+ * 遵循 v4.1 §3.7 建项目前锁协议（departments → users DAG）与 1452 外键反选防误报 401。
  * 同名活跃项目撞唯一索引时抛 mysql2 的 ER_DUP_ENTRY，由调用方映射成 name_conflict。
  */
 export async function createRepoProject(input: {
@@ -42,26 +82,75 @@ export async function createRepoProject(input: {
   ownerId: string;
   visibility: "private" | "team";
 }): Promise<RepoProject> {
-  const projectId = randomUUID();
-  const versionId = randomUUID();
-  await db.transaction(async (tx) => {
-    await tx.insert(projects).values({
-      id: projectId,
-      name: input.name,
-      ownerId: input.ownerId,
-      visibility: input.visibility,
-      kind: "repo",
-    });
-    await tx.insert(versions).values({
-      id: versionId,
-      projectId,
-      name: REPO_SYSTEM_VERSION_NAME,
-      seqNo: 1,
-      createdBy: input.ownerId,
-    });
-    await tx.insert(repoState).values({ projectId, versionId });
-  });
-  return { id: projectId, name: input.name, ownerId: input.ownerId, visibility: input.visibility, versionId };
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const [creator] = await db
+      .select({ departmentId: users.departmentId, archivedAt: users.archivedAt })
+      .from(users)
+      .where(eq(users.id, input.ownerId))
+      .limit(1);
+    if (!creator || creator.archivedAt) {
+      throw new RepoError("unauthorized", "登入态失效，请重新登入");
+    }
+
+    const projectId = randomUUID();
+    const versionId = randomUUID();
+    try {
+      await db.transaction(async (tx) => {
+        if (creator.departmentId !== null) {
+          const locked = await tx.execute(
+            sql`SELECT id FROM ${departments} WHERE id = ${creator.departmentId} LIMIT 1 LOCK IN SHARE MODE`,
+          );
+          if (!firstRow(locked)) throw new RetryDepartmentPreLockError();
+        } else {
+          const locked = await tx.execute(
+            sql`SELECT department_id, archived_at FROM ${users} WHERE id = ${input.ownerId} LIMIT 1 LOCK IN SHARE MODE`,
+          );
+          const row = firstRow(locked);
+          if (!row || row.archived_at != null) {
+            throw new RepoError("unauthorized", "登入态失效，请重新登入");
+          }
+          if (row.department_id != null) throw new RetryDepartmentPreLockError();
+        }
+
+        await tx.insert(projects).values({
+          id: projectId,
+          name: input.name,
+          ownerId: input.ownerId,
+          visibility: input.visibility,
+          kind: "repo",
+          departmentId: creator.departmentId,
+        });
+        await tx.insert(versions).values({
+          id: versionId,
+          projectId,
+          name: REPO_SYSTEM_VERSION_NAME,
+          seqNo: 1,
+          createdBy: input.ownerId,
+        });
+        await tx.insert(repoState).values({ projectId, versionId });
+      });
+
+      return {
+        id: projectId,
+        name: input.name,
+        ownerId: input.ownerId,
+        visibility: input.visibility,
+        departmentId: creator.departmentId,
+        versionId,
+      };
+    } catch (e) {
+      if (e instanceof RetryDepartmentPreLockError) {
+        if (attempt === 0) continue;
+        throw new RepoError("authentication_unavailable", "部门状态正在变更，请稍后重试", { retryable: true });
+      }
+      if (isMysqlFkViolation(e) && extractMysqlMessage(e).includes(PROJECTS_DEPT_FK_NAME)) {
+        if (attempt === 0) continue;
+        throw new RepoError("authentication_unavailable", "部门状态正在变更，请稍后重试", { retryable: true });
+      }
+      throw e;
+    }
+  }
+  throw new RepoError("authentication_unavailable", "部门状态正在变更，请稍后重试", { retryable: true });
 }
 
 /**

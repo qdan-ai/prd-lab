@@ -1,4 +1,4 @@
-import { canReadCollabOnline, getCollabMembership, getCollabProject, isCollabEnabled } from "@prd-lab/core";
+import { canReadProject, getCollabProject, isCollabEnabled } from "@prd-lab/core";
 import { getSession } from "@/lib/api/auth-guard";
 import { errorResponse } from "@/lib/api/errors";
 import { requestOrigin } from "@/lib/api/request-origin";
@@ -33,8 +33,7 @@ export async function GET(request: Request) {
   if (!parsed) return text(404, "预览地址无效");
   const project = await getCollabProject(parsed.pid);
   if (!project || project.repoStatus !== "ready") return text(404, "该项目不存在或无权访问");
-  const membership = await getCollabMembership(parsed.pid, session.userId);
-  if (!canReadCollabOnline(project, membership)) return text(404, "该项目不存在或无权访问");
+  if (!(await canReadProject(project.id, session.userId))) return text(404, "该项目不存在或无权访问");
   let visible: Set<string>;
   try {
     const [rows, ctx] = await Promise.all([listVersionRows(parsed.pid), loadGitContext(parsed.pid)]);

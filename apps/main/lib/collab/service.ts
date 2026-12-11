@@ -1,6 +1,6 @@
 import { and, asc, eq, inArray, isNull } from "drizzle-orm";
 import {
-  canReadCollabOnline,
+  canReadProject,
   COLLAB_FIELD_LIMITS,
   collabFinalAttempts,
   collabVersions,
@@ -60,13 +60,13 @@ export async function systemVersionIdOf(projectId: string): Promise<string | nul
   return rows[0]?.id ?? null;
 }
 
-/** 站内可读者（team 可见或当前成员；站点管理员不例外）。不可读一律 not_found（防探测）。 */
+/** 站内可读者（与主站 canReadProject 同一口径）。不可读一律 not_found（防探测）。 */
 export async function loadReadableProject(pid: string, userId: string): Promise<ProjectAccess> {
   if (!isUuid(pid)) throw new CollabError("not_found");
   const project = await getCollabProject(pid);
   if (!project) throw new CollabError("not_found");
+  if (!(await canReadProject(project.id, userId))) throw new CollabError("not_found");
   const membership = await getCollabMembership(pid, userId);
-  if (!canReadCollabOnline(project, membership)) throw new CollabError("not_found");
   const systemVersionId = await systemVersionIdOf(pid);
   if (!systemVersionId) throw new CollabError("not_found");
   return { project, membership, systemVersionId };

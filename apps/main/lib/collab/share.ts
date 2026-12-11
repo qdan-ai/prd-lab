@@ -1,7 +1,7 @@
 import { and, eq, isNull, sql } from "drizzle-orm";
 import {
   canManageCollabShares,
-  canReadCollabOnline,
+  canReadProject,
   COLLAB_CONTRACT_VERSION,
   db,
   generateShareId,
@@ -92,9 +92,9 @@ async function shareView(where: ReturnType<typeof and>): Promise<ShareView | nul
 /** 协同项目分享的管理权限：不可读 → not_found；可读但不是 lead/admin → forbidden_role。 */
 async function shareManagerCheck(project: CollabProjectRow, session: Pick<Session, "userId">): Promise<Response | null> {
   if (!isCollabEnabled() || project.archivedAt) return errorResponse("not_found");
+  if (!(await canReadProject(project.id, session.userId))) return errorResponse("not_found");
   const membership = await getCollabMembership(project.id, session.userId);
   if (canManageCollabShares(membership)) return null;
-  if (!canReadCollabOnline(project, membership)) return errorResponse("not_found");
   return errorResponse("forbidden_role", "只有项目负责人或管理员可以管理分享");
 }
 

@@ -107,6 +107,10 @@ export function UsersTable({
     () => users.filter((u) => u.role === "admin").length,
     [users],
   );
+  const usableAdminCount = useMemo(
+    () => users.filter((u) => u.role === "admin" && u.passwordMode === "personal").length,
+    [users],
+  );
   const unassignedCount = useMemo(
     () => users.filter((u) => u.department === null).length,
     [users],
@@ -207,7 +211,7 @@ export function UsersTable({
     triggerEl: HTMLButtonElement | null,
   ) {
     if (rawRole !== "admin" && rawRole !== "editor") return;
-    if (!isRoleTransitionAllowed(user, rawRole, activeAdminCount)) return;
+    if (!isRoleTransitionAllowed(user, rawRole, usableAdminCount)) return;
     setInlineError("");
     roleChangeTrigger.current = triggerEl;
     setRoleChangeTarget({ user, nextRole: rawRole });
@@ -235,7 +239,7 @@ export function UsersTable({
             <span>
               <strong className="font-semibold text-ink-950">{activeAdminCount}</strong> 位管理员
             </span>
-            {activeAdminCount <= 1 ? (
+            {usableAdminCount <= 1 ? (
               <span className="inline-flex items-center gap-1 rounded-full border border-ink-200 bg-ink-100 px-1.5 py-0.5 text-[11px] leading-none text-ink-500">
                 <Lock size={10} strokeWidth={2} aria-hidden className="text-ink-400 shrink-0" />
                 <span>至少保留 1 位</span>
@@ -375,9 +379,11 @@ export function UsersTable({
             {visibleUsers.map((user) => {
               const isSelf = user.id === currentUserId;
               const isSavingDept = savingUserIds.has(user.id);
-              const isSoleAdmin = user.role === "admin" && activeAdminCount <= 1;
+              const isSoleAdmin =
+                user.role === "admin" &&
+                (user.passwordMode === "personal" ? usableAdminCount <= 1 : usableAdminCount < 1);
               const isSharedEditor = user.role === "editor" && user.passwordMode === "shared";
-              const roleOptions = buildRoleSelectOptions(user, activeAdminCount);
+              const roleOptions = buildRoleSelectOptions(user, usableAdminCount);
               const roleTriggerTitle = isSoleAdmin
                 ? "系统至少需保留 1 位管理员，暂不可降级为编辑者"
                 : isSharedEditor
@@ -562,7 +568,10 @@ export function UsersTable({
           nextRole={roleChangeTarget.nextRole}
           isSelf={roleChangeTarget.user.id === currentUserId}
           remainingAdmins={users.filter(
-            (u) => u.role === "admin" && u.id !== roleChangeTarget.user.id,
+            (u) =>
+              u.role === "admin" &&
+              u.passwordMode === "personal" &&
+              u.id !== roleChangeTarget.user.id,
           )}
           onClose={() => setRoleChangeTarget(null)}
           returnFocus={() => roleChangeTrigger.current?.focus()}

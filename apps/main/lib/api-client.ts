@@ -562,8 +562,8 @@ export const accountsApi = {
     );
     mutateKeys(
       opts?.skipAdminListMutate
-        ? ["/api/v1/me"]
-        : ["/api/v1/admin/users", "/api/v1/me"],
+        ? ["/api/v1/me", "/api/v1/projects?view=switcher"]
+        : ["/api/v1/admin/users", "/api/v1/me", "/api/v1/projects?view=switcher"],
     );
     return result;
   },

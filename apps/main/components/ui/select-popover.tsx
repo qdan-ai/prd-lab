@@ -372,6 +372,9 @@ export function SelectPopover({
                   onMouseEnter={() => {
                     if (!isDisabled) setActiveIndex(index);
                   }}
+                  onFocus={() => {
+                    if (!isDisabled) setActiveIndex(index);
+                  }}
                   onClick={() => {
                     if (!isDisabled) commitSelection(opt.value);
                   }}

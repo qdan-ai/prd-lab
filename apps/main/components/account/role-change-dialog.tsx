@@ -18,47 +18,59 @@ import { accountErrorMessage } from "@/lib/account-ui/feedback";
 import { AccountNotice } from "./form-parts";
 import { formatProfileTeamScope } from "./department-helpers";
 
+const DEFAULT_ROLE_OPTIONS: readonly SelectPopoverOption[] = [
+  { value: "admin", label: "管理员" },
+  { value: "editor", label: "编辑者" },
+];
+
+const SOLE_ADMIN_ROLE_OPTIONS: readonly SelectPopoverOption[] = [
+  { value: "admin", label: "管理员" },
+  {
+    value: "editor",
+    label: "编辑者",
+    disabled: true,
+    disabledReason: "至少保留 1 位",
+    title: "系统至少需保留 1 位管理员，无法降级最后一名管理员",
+  },
+];
+
+const SHARED_EDITOR_ROLE_OPTIONS: readonly SelectPopoverOption[] = [
+  {
+    value: "admin",
+    label: "管理员",
+    disabled: true,
+    disabledReason: "需先设个人密码",
+    title: "该账号仍在使用团队共享密码，需先设置个人密码或由管理员重置密码后方可设为管理员",
+  },
+  { value: "editor", label: "编辑者" },
+];
+
 export function buildRoleSelectOptions(
   user: Pick<AccountUser, "role" | "passwordMode">,
-  activeAdminCount: number,
-): SelectPopoverOption[] {
-  const isSoleAdmin = user.role === "admin" && activeAdminCount <= 1;
-  const isSharedEditor = user.role === "editor" && user.passwordMode === "shared";
-
-  return [
-    {
-      value: "admin",
-      label: "管理员",
-      ...(isSharedEditor
-        ? {
-            disabled: true,
-            disabledReason: "需先设个人密码",
-            title:
-              "该账号仍在使用团队共享密码，需先设置个人密码或由管理员重置密码后方可设为管理员",
-          }
-        : {}),
-    },
-    {
-      value: "editor",
-      label: "编辑者",
-      ...(isSoleAdmin
-        ? {
-            disabled: true,
-            disabledReason: "至少保留 1 位",
-            title: "系统至少需保留 1 位管理员，无法降级最后一名管理员",
-          }
-        : {}),
-    },
-  ];
+  usableAdminCount: number,
+): readonly SelectPopoverOption[] {
+  const remainingUsableAfterDemote =
+    user.role === "admin"
+      ? user.passwordMode === "personal"
+        ? usableAdminCount - 1
+        : usableAdminCount
+      : usableAdminCount;
+  if (user.role === "admin" && remainingUsableAfterDemote < 1) {
+    return SOLE_ADMIN_ROLE_OPTIONS;
+  }
+  if (user.role === "editor" && user.passwordMode === "shared") {
+    return SHARED_EDITOR_ROLE_OPTIONS;
+  }
+  return DEFAULT_ROLE_OPTIONS;
 }
 
 export function isRoleTransitionAllowed(
   user: Pick<AccountUser, "role" | "passwordMode">,
   nextRole: "admin" | "editor",
-  activeAdminCount: number,
+  usableAdminCount: number,
 ): boolean {
   if (nextRole === user.role) return false;
-  const options = buildRoleSelectOptions(user, activeAdminCount);
+  const options = buildRoleSelectOptions(user, usableAdminCount);
   const target = options.find((opt) => opt.value === nextRole);
   return Boolean(target && !target.disabled);
 }
@@ -135,11 +147,6 @@ export function getRoleChangeCopy({
   };
 }
 
-function hasSubcode(details: Record<string, unknown> | undefined, target: string): boolean {
-  if (!details) return false;
-  return (["subcode", "code", "reason"] as const).some((key) => details[key] === target);
-}
-
 export function RoleChangeDialog({
   user,
   nextRole,
@@ -187,16 +194,12 @@ export function RoleChangeDialog({
     setError("");
     try {
       if (isSelfDemote) {
-        const result = await accountsApi.setUserRole(
+        await accountsApi.setUserRole(
           user.id,
           { role: "editor" },
           { skipAdminListMutate: true },
         );
-        toast.success(
-          result.unchanged
-            ? "当前账号已是编辑者，正在返回工作台"
-            : "已将当前账号调整为编辑者，正在返回工作台",
-        );
+        toast.success("已将当前账号调整为编辑者，正在返回工作台");
         navigatingAway.current = true;
         busy.current = false;
         onClose();
@@ -233,8 +236,7 @@ export function RoleChangeDialog({
         if (
           code === "cannot_demote_last_admin" ||
           code === "not_found" ||
-          message === "admin_requires_personal_password" ||
-          hasSubcode(apiErr?.details, "admin_requires_personal_password")
+          message === "admin_requires_personal_password"
         ) {
           mutateKeys(["/api/v1/admin/users"]);
         }

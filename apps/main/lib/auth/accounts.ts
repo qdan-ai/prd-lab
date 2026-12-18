@@ -2,6 +2,7 @@ import { and, desc, eq, inArray, isNull, sql } from "drizzle-orm";
 import {
   apiTokens,
   compareDepartmentNames,
+  db,
   departments,
   hashPassword,
   isUuid,
@@ -16,6 +17,7 @@ import type { Session } from "@/lib/api/auth-guard";
 import type { SetUserRoleResult } from "@/lib/api-client";
 import { insertReturning } from "@/lib/db/insert-returning";
 import { AccountError } from "./account-errors";
+import { AuthenticationUnavailableError } from "./errors";
 import {
   parsePasswordChange,
   parsePasswordReset,
@@ -233,61 +235,63 @@ export async function setUserRole(
   if (!isUuid(targetId)) throw new AccountError("not_found");
   const nextRole = parseUserRole(body);
 
-  return accountTransaction(async (tx) => {
-    if (nextRole === "admin") {
-      const rows = await lockAccountUsers(tx, [session.userId, targetId]);
-      const currentActor = await requireLockedAccountSession(tx, session, rows.get(session.userId));
-      if (currentActor.role !== "admin") throw new AccountError("not_admin");
-
-      const target = rows.get(targetId);
-      if (!target || target.archivedAt) throw new AccountError("not_found");
-
-      if (target.role === "admin") {
-        return { user: await loadAdminAccountUser(tx, target), unchanged: true };
-      }
-
-      if (target.passwordHash === null) {
-        throw new AccountError("validation_error", "admin_requires_personal_password", {
-          field: "role",
-        });
-      }
-
-      await tx.update(users).set({ role: "admin" }).where(eq(users.id, target.id));
-      return {
-        user: await loadAdminAccountUser(tx, { ...target, role: "admin" }),
-        unchanged: false,
-      };
+  // 降级为 editor：必须在事务外（之前）做非锁定普通读拿到当前活跃管理员 ID，
+  // 既避免对无索引 users.role 加 FOR UPDATE 导致全表/Gap Lock 死锁，
+  // 又避免在 MySQL 5.7 REPEATABLE READ 事务内提前冻结 MVCC Read View 导致锁后 loadAdminAccountUser 跨时刻撕裂读。
+  let snapshotAdminIds: string[] = [];
+  if (nextRole === "editor") {
+    try {
+      const snapshotAdmins = await db
+        .select({ id: users.id })
+        .from(users)
+        .where(and(eq(users.role, "admin"), isNull(users.archivedAt)));
+      snapshotAdminIds = snapshotAdmins.map((r) => r.id);
+    } catch (error) {
+      throw new AuthenticationUnavailableError({ cause: error });
     }
+  }
 
-    // 降级为 editor：先做非锁定普通快照读拿到当前活跃管理员 ID（严禁对无索引 users.role 加 FOR UPDATE），
-    // 再按主键 UUID 升序逐行 FOR UPDATE（全 type=const，零 Gap Lock）并按当前读复核活跃管理员数。
-    const snapshotAdmins = await tx
-      .select({ id: users.id })
-      .from(users)
-      .where(and(eq(users.role, "admin"), isNull(users.archivedAt)));
-    const snapshotAdminIds = snapshotAdmins.map((r) => r.id);
-
-    const rows = await lockAccountUsers(tx, [session.userId, targetId, ...snapshotAdminIds]);
+  return accountTransaction(async (tx) => {
+    // 事务首句按主键 UUID 升序逐行 FOR UPDATE（全 type=const，零 Gap Lock），锁内当前读复核身份与管理员保护。
+    const lockIds =
+      nextRole === "editor"
+        ? [session.userId, targetId, ...snapshotAdminIds]
+        : [session.userId, targetId];
+    const rows = await lockAccountUsers(tx, lockIds);
     const currentActor = await requireLockedAccountSession(tx, session, rows.get(session.userId));
     if (currentActor.role !== "admin") throw new AccountError("not_admin");
 
     const target = rows.get(targetId);
     if (!target || target.archivedAt) throw new AccountError("not_found");
 
-    if (target.role === "editor") {
+    if (target.role === nextRole) {
       return { user: await loadAdminAccountUser(tx, target), unchanged: true };
     }
 
-    const activeAdminCount = [...rows.values()].filter(
-      (u) => u.archivedAt === null && u.role === "admin",
-    ).length;
-    if (activeAdminCount <= 1) {
-      throw new AccountError("cannot_demote_last_admin");
+    if (nextRole === "admin") {
+      if (target.passwordHash === null) {
+        throw new AccountError("validation_error", "admin_requires_personal_password", {
+          field: "role",
+        });
+      }
+    } else {
+      // 必须至少保留 1 名「未归档且已设个人密码（可登录）」的其他活跃管理员，
+      // 防止遗留共享密码管理员（不可登录）把唯一可用管理员放行降级导致全站锁死。
+      const remainingUsableAdmins = [...rows.values()].filter(
+        (u) =>
+          u.id !== target.id &&
+          u.archivedAt === null &&
+          u.role === "admin" &&
+          u.passwordHash !== null,
+      ).length;
+      if (remainingUsableAdmins < 1) {
+        throw new AccountError("cannot_demote_last_admin");
+      }
     }
 
-    await tx.update(users).set({ role: "editor" }).where(eq(users.id, target.id));
+    await tx.update(users).set({ role: nextRole }).where(eq(users.id, target.id));
     return {
-      user: await loadAdminAccountUser(tx, { ...target, role: "editor" }),
+      user: await loadAdminAccountUser(tx, { ...target, role: nextRole }),
       unchanged: false,
     };
   });

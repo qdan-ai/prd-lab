@@ -24,7 +24,59 @@ export interface SelectPopoverOption {
   keywords?: string;
   /** Render a thin divider above this option when unfiltered. */
   separatorBefore?: boolean;
+  /** Disable selection of this option (skipped by keyboard navigation). */
+  disabled?: boolean;
+  /** Compact reason pill shown on the right side when disabled. */
+  disabledReason?: string;
+  /** Optional tooltip text; defaults to `label` when omitted. */
+  title?: string;
   testId?: string;
+}
+
+export function findFirstEnabledIndex(
+  options: readonly Pick<SelectPopoverOption, "disabled">[],
+): number {
+  return options.findIndex((opt) => !opt.disabled);
+}
+
+export function findLastEnabledIndex(
+  options: readonly Pick<SelectPopoverOption, "disabled">[],
+): number {
+  for (let i = options.length - 1; i >= 0; i -= 1) {
+    if (!options[i]?.disabled) return i;
+  }
+  return -1;
+}
+
+export function findInitialActiveIndex(
+  options: readonly Pick<SelectPopoverOption, "value" | "disabled">[],
+  selectedValue: string,
+): number {
+  const selectedIdx = options.findIndex((opt) => opt.value === selectedValue && !opt.disabled);
+  if (selectedIdx >= 0) return selectedIdx;
+  return findFirstEnabledIndex(options);
+}
+
+export function findNextEnabledIndex(
+  options: readonly Pick<SelectPopoverOption, "disabled">[],
+  currentIndex: number,
+  direction: 1 | -1,
+): number {
+  const len = options.length;
+  if (len === 0) return -1;
+  const start =
+    currentIndex < 0 || currentIndex >= len
+      ? direction === 1
+        ? -1
+        : len
+      : currentIndex;
+  for (let step = 1; step <= len; step += 1) {
+    const candidate = (((start + direction * step) % len) + len) % len;
+    if (!options[candidate]?.disabled) {
+      return candidate;
+    }
+  }
+  return -1;
 }
 
 export interface SelectPopoverProps {
@@ -36,8 +88,12 @@ export interface SelectPopoverProps {
   prefixLabel?: string;
   /** Optional custom label shown in the trigger instead of selected option's label. */
   triggerLabel?: string;
+  /** Optional tooltip title shown on the trigger button. */
+  triggerTitle?: string;
   /** Optional small icon on the left side of the trigger. */
   leadingIcon?: ReactNode;
+  /** Optional small icon rendered after the label inside the trigger. */
+  trailingIcon?: ReactNode;
   /**
    * "default": crisp bordered control (toolbars, filters, sort).
    * "inline": Linear-style ghost trigger for table cells (reveals border & chevron on hover/open).
@@ -69,7 +125,9 @@ export function SelectPopover({
   ariaLabel,
   prefixLabel,
   triggerLabel,
+  triggerTitle,
   leadingIcon,
+  trailingIcon,
   variant = "default",
   searchable = "auto",
   searchPlaceholder = "搜索…",
@@ -112,8 +170,7 @@ export function SelectPopover({
 
   useEffect(() => {
     if (!open) return;
-    const selectedIdx = filteredOptions.findIndex((o) => o.value === value);
-    setActiveIndex(selectedIdx >= 0 ? selectedIdx : filteredOptions.length > 0 ? 0 : -1);
+    setActiveIndex(findInitialActiveIndex(filteredOptions, value));
   }, [open, filteredOptions, value]);
 
   useEffect(() => {
@@ -132,6 +189,8 @@ export function SelectPopover({
   }
 
   function commitSelection(nextValue: string) {
+    const target = options.find((opt) => opt.value === nextValue);
+    if (target?.disabled) return;
     setOpen(false);
     setSearch("");
     setActiveIndex(-1);
@@ -142,19 +201,19 @@ export function SelectPopover({
     if (filteredOptions.length === 0) return;
     if (event.key === "ArrowDown") {
       event.preventDefault();
-      setActiveIndex((prev) => (prev + 1) % filteredOptions.length);
+      setActiveIndex((prev) => findNextEnabledIndex(filteredOptions, prev, 1));
     } else if (event.key === "ArrowUp") {
       event.preventDefault();
-      setActiveIndex((prev) => (prev <= 0 ? filteredOptions.length - 1 : prev - 1));
+      setActiveIndex((prev) => findNextEnabledIndex(filteredOptions, prev, -1));
     } else if (event.key === "Home") {
       event.preventDefault();
-      setActiveIndex(0);
+      setActiveIndex(findFirstEnabledIndex(filteredOptions));
     } else if (event.key === "End") {
       event.preventDefault();
-      setActiveIndex(filteredOptions.length - 1);
+      setActiveIndex(findLastEnabledIndex(filteredOptions));
     } else if (event.key === "Enter") {
       const target = filteredOptions[activeIndex];
-      if (target) {
+      if (target && !target.disabled) {
         event.preventDefault();
         commitSelection(target.value);
       }
@@ -172,6 +231,7 @@ export function SelectPopover({
           ref={triggerRef}
           type="button"
           disabled={disabled}
+          title={triggerTitle}
           aria-label={ariaLabel}
           aria-haspopup="listbox"
           aria-expanded={open}
@@ -214,6 +274,9 @@ export function SelectPopover({
                 {displayLabel}
               </span>
             </span>
+            {trailingIcon ? (
+              <span className="text-ink-400 shrink-0 inline-flex items-center">{trailingIcon}</span>
+            ) : null}
           </span>
           <ChevronDown
             size={isInline ? 12 : 13}
@@ -286,9 +349,11 @@ export function SelectPopover({
           className="max-h-60 overflow-y-auto space-y-0.5 outline-none"
         >
           {filteredOptions.map((opt, index) => {
+            const isDisabled = Boolean(opt.disabled);
             const selected = opt.value === value;
-            const highlighted = index === activeIndex;
+            const highlighted = !isDisabled && index === activeIndex;
             const showDivider = Boolean(opt.separatorBefore && !hasSearchText && index > 0);
+            const optionTitle = opt.title ?? opt.label;
             return (
               <li
                 key={opt.value}
@@ -297,25 +362,38 @@ export function SelectPopover({
                 <button
                   type="button"
                   role="option"
+                  disabled={isDisabled}
+                  aria-disabled={isDisabled ? "true" : undefined}
                   aria-selected={selected}
+                  title={optionTitle}
                   data-option-index={index}
                   data-value={opt.value}
                   data-testid={opt.testId}
-                  onMouseEnter={() => setActiveIndex(index)}
-                  onClick={() => commitSelection(opt.value)}
+                  onMouseEnter={() => {
+                    if (!isDisabled) setActiveIndex(index);
+                  }}
+                  onClick={() => {
+                    if (!isDisabled) commitSelection(opt.value);
+                  }}
                   className={cn(
-                    "w-full px-2 py-1.5 rounded-[var(--radius-sm)] text-[12.5px] flex items-center justify-between gap-2 text-left transition-colors cursor-pointer",
-                    selected
-                      ? "bg-ink-100/90 text-ink-950 font-medium"
-                      : highlighted
-                        ? "bg-ink-100 text-ink-900"
-                        : "text-ink-700 hover:bg-ink-100 hover:text-ink-900",
+                    "w-full px-2 py-1.5 rounded-[var(--radius-sm)] text-[12.5px] flex items-center justify-between gap-2 text-left transition-colors",
+                    isDisabled
+                      ? cn("text-ink-400 cursor-not-allowed", selected && "bg-ink-50")
+                      : selected
+                        ? "bg-ink-100/90 text-ink-950 font-medium cursor-pointer"
+                        : highlighted
+                          ? "bg-ink-100 text-ink-900 cursor-pointer"
+                          : "text-ink-700 hover:bg-ink-100 hover:text-ink-900 cursor-pointer",
                   )}
                 >
                   <span className="inline-flex items-center gap-1.5 min-w-0 flex-1">
                     <span className="w-3.5 shrink-0 inline-flex items-center justify-center">
                       {selected ? (
-                        <Check size={12} strokeWidth={2.5} className="text-ink-900" />
+                        <Check
+                          size={12}
+                          strokeWidth={2.5}
+                          className={isDisabled ? "text-ink-400" : "text-ink-900"}
+                        />
                       ) : null}
                     </span>
                     {opt.dotTone === "warning" ? (
@@ -324,11 +402,15 @@ export function SelectPopover({
                         className="w-1.5 h-1.5 rounded-full bg-[color:var(--color-warning)] shrink-0"
                       />
                     ) : null}
-                    <span className="truncate" title={opt.label}>
+                    <span className="truncate">
                       {opt.label}
                     </span>
                   </span>
-                  {opt.meta ? (
+                  {opt.disabledReason ? (
+                    <span className="text-[10.5px] leading-4 shrink-0 px-1.5 py-0.5 rounded-[var(--radius-sm)] bg-ink-100 text-ink-400">
+                      {opt.disabledReason}
+                    </span>
+                  ) : opt.meta ? (
                     <span
                       className={cn(
                         "text-[11px] tabular-nums shrink-0 max-w-[104px] truncate",

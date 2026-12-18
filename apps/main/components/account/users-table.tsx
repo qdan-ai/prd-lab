@@ -1,7 +1,7 @@
 "use client";
 
 import { useMemo, useRef, useState } from "react";
-import { Building2, Search, SlidersHorizontal, X } from "lucide-react";
+import { Building2, Lock, Search, SlidersHorizontal, X } from "lucide-react";
 import { toast } from "sonner";
 import useSWR from "swr";
 import { Button } from "@/components/ui/button";
@@ -30,6 +30,11 @@ import {
 } from "./department-helpers";
 import { DepartmentsDialog } from "./departments-dialog";
 import { DepartmentChangeDialog } from "./department-change-dialog";
+import {
+  buildRoleSelectOptions,
+  isRoleTransitionAllowed,
+  RoleChangeDialog,
+} from "./role-change-dialog";
 import { TeamScopeDialog } from "./team-scope-dialog";
 
 type ConfirmablePlan = Extract<DepartmentChangePlan, { kind: "first_assign" | "transfer" }>;
@@ -79,12 +84,17 @@ export function UsersTable({
     user: AdminAccountUser;
     plan: ConfirmablePlan;
   } | null>(null);
+  const [roleChangeTarget, setRoleChangeTarget] = useState<{
+    user: AdminAccountUser;
+    nextRole: "admin" | "editor";
+  } | null>(null);
 
   const searchInputRef = useRef<HTMLInputElement | null>(null);
   const deptMgrTrigger = useRef<HTMLButtonElement | null>(null);
   const resetTrigger = useRef<HTMLButtonElement | null>(null);
   const scopeTrigger = useRef<HTMLButtonElement | null>(null);
   const deptChangeTrigger = useRef<HTMLButtonElement | null>(null);
+  const roleChangeTrigger = useRef<HTMLButtonElement | null>(null);
 
   const effectiveDeptFilter =
     deptFilter &&
@@ -93,6 +103,10 @@ export function UsersTable({
       ? ""
       : deptFilter;
 
+  const activeAdminCount = useMemo(
+    () => users.filter((u) => u.role === "admin").length,
+    [users],
+  );
   const unassignedCount = useMemo(
     () => users.filter((u) => u.department === null).length,
     [users],
@@ -187,17 +201,46 @@ export function UsersTable({
     setDeptChangeTarget({ user, plan });
   }
 
+  function handleRoleSelect(
+    user: AdminAccountUser,
+    rawRole: string,
+    triggerEl: HTMLButtonElement | null,
+  ) {
+    if (rawRole !== "admin" && rawRole !== "editor") return;
+    if (!isRoleTransitionAllowed(user, rawRole, activeAdminCount)) return;
+    setInlineError("");
+    roleChangeTrigger.current = triggerEl;
+    setRoleChangeTarget({ user, nextRole: rawRole });
+  }
+
   return (
     <div className="space-y-4">
       <p className="text-[12.5px] text-ink-500 leading-relaxed">
-        按注册时间倒序显示。点击行内部门或可见范围即可调整归属与查看权限；重置密码仅适用于其他账号。
+        按注册时间倒序显示。点击行内角色、部门或可见范围即可调整权限与归属；系统至少需保留 1 位管理员，重置密码仅适用于其他账号。
       </p>
 
-      {/* 顶部工具栏：人数统计 + 未归属快捷筛选 + 部门筛选 + 搜索 + 管理部门 */}
+      {/* 顶部工具栏：人数统计 + 管理员统计 + 未归属快捷筛选 + 部门筛选 + 搜索 + 管理部门 */}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex flex-wrap items-center gap-2.5 text-[12.5px] text-ink-500">
           <span className="tabular-nums">
             共 <strong className="font-medium text-ink-900">{users.length}</strong> 人
+          </span>
+          <span className="text-ink-300 select-none" aria-hidden>
+            ·
+          </span>
+          <span
+            data-testid="admin-count-summary"
+            className="inline-flex items-center gap-1.5 text-[12px] text-ink-600 tabular-nums"
+          >
+            <span>
+              <strong className="font-semibold text-ink-950">{activeAdminCount}</strong> 位管理员
+            </span>
+            {activeAdminCount <= 1 ? (
+              <span className="inline-flex items-center gap-1 rounded-full border border-ink-200 bg-ink-100 px-1.5 py-0.5 text-[11px] leading-none text-ink-500">
+                <Lock size={10} strokeWidth={2} aria-hidden className="text-ink-400 shrink-0" />
+                <span>至少保留 1 位</span>
+              </span>
+            ) : null}
           </span>
           <span className="text-ink-300 select-none" aria-hidden>
             ·
@@ -332,6 +375,14 @@ export function UsersTable({
             {visibleUsers.map((user) => {
               const isSelf = user.id === currentUserId;
               const isSavingDept = savingUserIds.has(user.id);
+              const isSoleAdmin = user.role === "admin" && activeAdminCount <= 1;
+              const isSharedEditor = user.role === "editor" && user.passwordMode === "shared";
+              const roleOptions = buildRoleSelectOptions(user, activeAdminCount);
+              const roleTriggerTitle = isSoleAdmin
+                ? "系统至少需保留 1 位管理员，暂不可降级为编辑者"
+                : isSharedEditor
+                  ? "该账号仍在使用团队共享密码，需先设置个人密码后方可设为管理员"
+                  : `点击调整 ${user.name} 的站点角色`;
               const scopeBadge = formatTeamScopeBadge(user);
               const missingDeptOption =
                 user.department !== null &&
@@ -358,8 +409,31 @@ export function UsersTable({
                       {user.email ?? "未填写"}
                     </span>
                   </td>
-                  <td className="py-3 pr-4 text-ink-700">
-                    {user.role === "admin" ? "管理员" : "编辑者"}
+                  <td className="py-2.5 pr-4">
+                    <SelectPopover
+                      variant="inline"
+                      value={user.role}
+                      options={roleOptions}
+                      onValueChange={(nextValue, triggerEl) =>
+                        handleRoleSelect(user, nextValue, triggerEl)
+                      }
+                      ariaLabel={`设置 ${user.name} 的角色`}
+                      triggerTitle={roleTriggerTitle}
+                      trailingIcon={
+                        isSoleAdmin ? (
+                          <Lock size={11} strokeWidth={2} aria-hidden className="text-ink-400" />
+                        ) : undefined
+                      }
+                      searchable={false}
+                      testId={`user-role-select-${user.id}`}
+                      popoverTestId={`user-role-popover-${user.id}`}
+                      triggerClassName={
+                        user.role === "admin"
+                          ? "min-w-[96px] text-ink-950 font-medium"
+                          : "min-w-[96px]"
+                      }
+                      contentClassName="w-[236px]"
+                    />
                   </td>
                   <td className="py-2.5 pr-4">
                     <SelectPopover
@@ -478,6 +552,20 @@ export function UsersTable({
           plan={deptChangeTarget.plan}
           onClose={() => setDeptChangeTarget(null)}
           returnFocus={() => deptChangeTrigger.current?.focus()}
+        />
+      )}
+
+      {roleChangeTarget && (
+        <RoleChangeDialog
+          key={`${roleChangeTarget.user.id}:${roleChangeTarget.nextRole}`}
+          user={users.find((u) => u.id === roleChangeTarget.user.id) ?? roleChangeTarget.user}
+          nextRole={roleChangeTarget.nextRole}
+          isSelf={roleChangeTarget.user.id === currentUserId}
+          remainingAdmins={users.filter(
+            (u) => u.role === "admin" && u.id !== roleChangeTarget.user.id,
+          )}
+          onClose={() => setRoleChangeTarget(null)}
+          returnFocus={() => roleChangeTrigger.current?.focus()}
         />
       )}
 

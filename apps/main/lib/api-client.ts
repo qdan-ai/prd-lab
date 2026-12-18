@@ -492,6 +492,7 @@ export type PasswordChangeInput = { currentPassword: string; newPassword: string
 export type PasswordResetResult = { user: Pick<AccountUser, "id" | "name" | "email">; password: string; apiTokensRevoked: boolean };
 export type SetUserDepartmentResult = { user: AdminAccountUser; migratedProjectCount: number };
 export type SetUserTeamScopeResult = { user: AdminAccountUser };
+export type SetUserRoleResult = { user: AdminAccountUser; unchanged: boolean };
 
 const DEPARTMENT_MUTATION_KEYS = ["/api/v1/admin/users", "/api/v1/admin/departments", "/api/v1/me"];
 
@@ -547,6 +548,23 @@ export const accountsApi = {
       { silent: true },
     );
     mutateKeys(DEPARTMENT_MUTATION_KEYS);
+    return result;
+  },
+  setUserRole: async (
+    uid: string,
+    body: { role: "admin" | "editor" },
+    opts?: { skipAdminListMutate?: boolean },
+  ) => {
+    const result = await apiFetch<SetUserRoleResult>(
+      `/api/v1/admin/users/${encodeURIComponent(uid)}/role`,
+      { method: "PATCH", body: JSON.stringify(body) },
+      { silent: true },
+    );
+    mutateKeys(
+      opts?.skipAdminListMutate
+        ? ["/api/v1/me"]
+        : ["/api/v1/admin/users", "/api/v1/me"],
+    );
     return result;
   },
 };

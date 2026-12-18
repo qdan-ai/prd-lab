@@ -15,6 +15,7 @@ export const errorCodes = {
   name_conflict: { status: 409 },
   // ---- S21 账户 ----
   not_admin: { status: 403 },
+  cannot_demote_last_admin: { status: 409 },
   name_taken: { status: 409 },
   email_taken: { status: 409 },
   login_locked: { status: 429 },

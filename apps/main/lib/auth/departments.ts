@@ -85,7 +85,7 @@ async function withDepartmentLockRecovery<T>(
   }
 }
 
-async function loadAdminAccountUser(
+export async function loadAdminAccountUser(
   tx: AccountTransaction,
   user: User,
   knownDepartment?: DepartmentRef | null,

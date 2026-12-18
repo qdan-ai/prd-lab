@@ -159,3 +159,11 @@ export function parseUserTeamScope(value: unknown): {
   }
   return { scope, departmentIds: [] };
 }
+
+export function parseUserRole(value: unknown): "admin" | "editor" {
+  const b = fields(value, ["role"]);
+  if (b.role !== "admin" && b.role !== "editor") {
+    throw new AccountError("validation_error", "invalid_role", { field: "role" });
+  }
+  return b.role;
+}

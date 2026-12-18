@@ -4,6 +4,7 @@ import {
   compareDepartmentNames,
   departments,
   hashPassword,
+  isUuid,
   projects,
   userVisibleDepartments,
   users,
@@ -12,11 +13,25 @@ import {
   type User,
 } from "@prd-lab/core";
 import type { Session } from "@/lib/api/auth-guard";
+import type { SetUserRoleResult } from "@/lib/api-client";
 import { insertReturning } from "@/lib/db/insert-returning";
 import { AccountError } from "./account-errors";
-import { parsePasswordChange, parsePasswordReset, parseProfile, parseRegistration } from "./account-input";
-import { accountTransaction, lockAccountUsers, requireLockedAccountSession, type AccountTransaction } from "./account-session";
+import {
+  parsePasswordChange,
+  parsePasswordReset,
+  parseProfile,
+  parseRegistration,
+  parseUserRole,
+} from "./account-input";
+import {
+  accountTransaction,
+  assertAdminSessionPreflight,
+  lockAccountUsers,
+  requireLockedAccountSession,
+  type AccountTransaction,
+} from "./account-session";
 import { verifyAccountPassword } from "./credentials";
+import { loadAdminAccountUser } from "./departments";
 
 export const RESET_PASSWORD = "600109";
 
@@ -205,5 +220,75 @@ export async function resetAccountPassword(session: Session, targetId: string, b
       await tx.update(apiTokens).set({ revokedAt: now }).where(and(eq(apiTokens.userId, targetId), isNull(apiTokens.revokedAt)));
     }
     return { user: { id: target.id, name: target.name, email: target.email }, password: RESET_PASSWORD, apiTokensRevoked: revokeApiTokens };
+  });
+}
+
+export async function setUserRole(
+  session: Session,
+  targetId: string,
+  body: unknown,
+  opts?: { preflightDone?: boolean },
+): Promise<SetUserRoleResult> {
+  if (!opts?.preflightDone) await assertAdminSessionPreflight(session);
+  if (!isUuid(targetId)) throw new AccountError("not_found");
+  const nextRole = parseUserRole(body);
+
+  return accountTransaction(async (tx) => {
+    if (nextRole === "admin") {
+      const rows = await lockAccountUsers(tx, [session.userId, targetId]);
+      const currentActor = await requireLockedAccountSession(tx, session, rows.get(session.userId));
+      if (currentActor.role !== "admin") throw new AccountError("not_admin");
+
+      const target = rows.get(targetId);
+      if (!target || target.archivedAt) throw new AccountError("not_found");
+
+      if (target.role === "admin") {
+        return { user: await loadAdminAccountUser(tx, target), unchanged: true };
+      }
+
+      if (target.passwordHash === null) {
+        throw new AccountError("validation_error", "admin_requires_personal_password", {
+          field: "role",
+        });
+      }
+
+      await tx.update(users).set({ role: "admin" }).where(eq(users.id, target.id));
+      return {
+        user: await loadAdminAccountUser(tx, { ...target, role: "admin" }),
+        unchanged: false,
+      };
+    }
+
+    // 降级为 editor：先做非锁定普通快照读拿到当前活跃管理员 ID（严禁对无索引 users.role 加 FOR UPDATE），
+    // 再按主键 UUID 升序逐行 FOR UPDATE（全 type=const，零 Gap Lock）并按当前读复核活跃管理员数。
+    const snapshotAdmins = await tx
+      .select({ id: users.id })
+      .from(users)
+      .where(and(eq(users.role, "admin"), isNull(users.archivedAt)));
+    const snapshotAdminIds = snapshotAdmins.map((r) => r.id);
+
+    const rows = await lockAccountUsers(tx, [session.userId, targetId, ...snapshotAdminIds]);
+    const currentActor = await requireLockedAccountSession(tx, session, rows.get(session.userId));
+    if (currentActor.role !== "admin") throw new AccountError("not_admin");
+
+    const target = rows.get(targetId);
+    if (!target || target.archivedAt) throw new AccountError("not_found");
+
+    if (target.role === "editor") {
+      return { user: await loadAdminAccountUser(tx, target), unchanged: true };
+    }
+
+    const activeAdminCount = [...rows.values()].filter(
+      (u) => u.archivedAt === null && u.role === "admin",
+    ).length;
+    if (activeAdminCount <= 1) {
+      throw new AccountError("cannot_demote_last_admin");
+    }
+
+    await tx.update(users).set({ role: "editor" }).where(eq(users.id, target.id));
+    return {
+      user: await loadAdminAccountUser(tx, { ...target, role: "editor" }),
+      unchanged: false,
+    };
   });
 }

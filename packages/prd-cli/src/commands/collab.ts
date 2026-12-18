@@ -23,9 +23,17 @@ import {
 } from "../lib/collab-api";
 import {
   attachDirectory,
+  collabMemberAdd,
+  collabMemberCandidates,
+  collabMemberList,
+  collabMemberRemove,
+  collabMemberSetRole,
   collabPull,
   collabPush,
   collabVersionAction,
+  collabVersionEdit,
+  collabVersionIndexCheck,
+  collabVersionPreviewLink,
   collabVersionReview,
   detectCollabRemote,
   parseExpectedRev,
@@ -33,6 +41,7 @@ import {
   type CollabPushResult,
 } from "../lib/collab-ops";
 import { readCollabRc, writeCollabRc, type CollabRc } from "../lib/collab-rc";
+import { confirmDestructive } from "../lib/confirm";
 import { answerCredential, parseCredentialInput } from "../lib/git-credential";
 import { runMcpServer } from "../lib/mcp";
 import { outputResult, type OutputOptions } from "../lib/output";
@@ -274,6 +283,60 @@ export async function doctorCollabLines(): Promise<string[]> {
   return lines;
 }
 
+/** `prd doctor --json` 用的结构化协同目录状态（只读）。 */
+export async function doctorCollabState(cwd: string): Promise<Record<string, unknown> | null> {
+  const user = readUserRc();
+  const assoc = collabAssociation(cwd, user?.endpoint);
+  if (!assoc) return null;
+  const rc = assoc.rc;
+  const base: Record<string, unknown> = {
+    kind: "collab",
+    source: assoc.source,
+    projectId: rc.projectId,
+    ...(rc.collabProject ? { projectName: rc.collabProject } : {}),
+    ...(assoc.remote ? { gitRemote: assoc.remote } : rc.gitRemote ? { gitRemote: rc.gitRemote } : {}),
+    ...(rc.versionId ? { versionId: rc.versionId } : {}),
+    ...(rc.versionNumber ? { versionNumber: rc.versionNumber } : {}),
+  };
+  if (!user) return base;
+  const { ApiClient } = await import("../lib/api-client");
+  const client = new ApiClient({ endpoint: user.endpoint, token: user.token });
+  try {
+    const project = await getCollabProject(client, rc.projectId);
+    if (!project) return { ...base, warning: "协同项目不存在或你已无权访问" };
+    base.project = {
+      id: project.id,
+      name: project.name,
+      visibility: project.visibility,
+      myRole: project.myRole,
+      repoStatus: project.repoStatus,
+      official: project.official,
+    };
+    if (rc.versionId) {
+      const detail = await getCollabVersion(client, rc.versionId);
+      if (detail) {
+        const v = detail.version;
+        base.version = {
+          id: v.id,
+          number: v.number,
+          name: v.name,
+          state: v.state,
+          rev: v.rev,
+          behindTarget: v.behindTarget,
+          hasContent: v.hasContent,
+          lastReason: v.lastReason,
+          targetRef: detail.targetRef,
+        };
+      } else {
+        base.warning = `当前版本 ${rc.versionNumber ?? rc.versionId} 不存在`;
+      }
+    }
+  } catch (e) {
+    base.warning = `读取协同项目状态失败：${(e as Error).message}`;
+  }
+  return base;
+}
+
 export function printCollabPush(r: CollabPushResult, opts: OutputOptions): void {
   outputResult(r, opts, (d) =>
     [
@@ -454,6 +517,173 @@ export function registerCollabCommands(cli: CAC): void {
         return collabVersionAction(client, vid, "return", () => ({ reason }), { expectedRev: expectedRevOf(opts) });
       });
       printAction("return", r, opts);
+    });
+
+  cli
+    .command("version edit <vid>", "协同项目：修改草稿版本的名称、目标或描述（编号不可改）")
+    .option("--name <text>", "新的版本名称")
+    .option("--goal <text>", "新的版本目标")
+    .option("--description <text>", "新的版本描述：每行一条，可带「新增: / 调整: / 修复:」，或 JSON 数组")
+    .option("--expected-rev <n>", "乐观锁：只在版本 rev 仍为 n 时修改")
+    .option("--json", "输出单行 JSON")
+    .action(async (vid: string, opts: OutputOptions & { name?: string; goal?: string; description?: string; expectedRev?: unknown }) => {
+      const client = readClientOrExit();
+      const r = await runCollab(opts, () => {
+        const name = rawFlag("name", opts.name);
+        const goal = rawFlag("goal", opts.goal);
+        const description = parseDescriptionArg(rawFlag("description", opts.description));
+        return collabVersionEdit(
+          client,
+          vid,
+          {
+            ...(name !== undefined ? { name } : {}),
+            ...(goal !== undefined ? { goal } : {}),
+            ...(description !== undefined ? { description } : {}),
+          },
+          { expectedRev: expectedRevOf(opts) },
+        );
+      });
+      outputResult(
+        { kind: "collab" as const, ...r.response, expectedRev: r.expectedRev, expectedRevGiven: r.expectedRevGiven },
+        opts,
+        (d) => {
+          const v = d.version;
+          const lines = [`[prd] ✓ 已更新版本 ${v.number} "${v.name}"（rev=${v.rev}）`];
+          if (v.goal) lines.push(`      目标：${v.goal}`);
+          if (v.description.length) lines.push("      描述：", ...describeItems(v.description).split("\n").map((l) => `      ${l}`));
+          return lines.join("\n");
+        },
+      );
+    });
+
+  cli
+    .command("version index-check <vid>", "协同项目：按当前可见提交在服务端预检 AGENTS.md 项目索引")
+    .option("--json", "输出单行 JSON")
+    .action(async (vid: string, opts: OutputOptions) => {
+      const client = readClientOrExit();
+      const r = await runCollab(opts, () => collabVersionIndexCheck(client, vid));
+      outputResult(r, opts, (d) => {
+        const head = `${d.number} "${d.versionName}"（提交 ${d.commitOid.slice(0, 12)}）`;
+        if (d.indexReport.ok) return `[prd] ✓ 项目索引检查通过：${head}`;
+        return [
+          `[prd] ✗ 项目索引不合格：${head}`,
+          ...d.indexReport.problems.map((p) => `      - ${p.message}${p.path ? `（${p.path}）` : ""}`),
+        ].join("\n");
+      });
+    });
+
+  cli
+    .command("version preview-link <vid> [path]", "协同项目：获取 1 小时在线预览地址")
+    .option("--json", "输出单行 JSON")
+    .action(async (vid: string, pathArg: string | undefined, opts: OutputOptions) => {
+      const client = readClientOrExit();
+      const r = await runCollab(opts, () => collabVersionPreviewLink(client, vid, pathArg));
+      outputResult(r, opts, (d) =>
+        [`[prd] ✓ 在线预览地址（${d.number} "${d.versionName}"）`, `      ${d.url}`, `      有效期至：${d.expiresAt}`].join("\n"),
+      );
+    });
+
+  cli
+    .command("version abandon <vid>", "协同项目：放弃草稿或待审核版本（编号仍保留不可复用，可随时恢复）")
+    .option("--expected-rev <n>", "乐观锁：只在版本 rev 仍为 n 时放弃")
+    .option("--yes", "跳过二次确认")
+    .option("--json", "输出单行 JSON")
+    .action(async (vid: string, opts: OutputOptions & { expectedRev?: unknown; yes?: boolean }) => {
+      const ok = await confirmDestructive(`确认放弃版本 ${vid}？（放弃后编号不可复用，可随时恢复）`, !!opts.yes);
+      if (!ok) {
+        outputResult({ cancelled: true, versionId: vid }, opts, () => "[prd] 已取消");
+        return;
+      }
+      const client = readClientOrExit();
+      const r = await runCollab(opts, () =>
+        collabVersionAction(client, vid, "abandon", () => ({}), { expectedRev: expectedRevOf(opts) }),
+      );
+      printAction("abandon", r, opts);
+    });
+
+  cli
+    .command("version resume <vid>", "协同项目：恢复已放弃的版本为草稿")
+    .option("--expected-rev <n>", "乐观锁：只在版本 rev 仍为 n 时恢复")
+    .option("--json", "输出单行 JSON")
+    .action(async (vid: string, opts: OutputOptions & { expectedRev?: unknown }) => {
+      const client = readClientOrExit();
+      const r = await runCollab(opts, () =>
+        collabVersionAction(client, vid, "resume", () => ({}), { expectedRev: expectedRevOf(opts) }),
+      );
+      printAction("resume", r, opts);
+    });
+
+  const ROLE_LABEL: Record<string, string> = { lead: "创建者", admin: "管理员", member: "成员" };
+
+  cli
+    .command("member list <pid>", "协同项目：查看项目成员列表")
+    .option("--json", "输出单行 JSON")
+    .action(async (pid: string, opts: OutputOptions) => {
+      const client = readClientOrExit();
+      const r = await runCollab(opts, () => collabMemberList(client, pid));
+      outputResult(r, opts, (d) =>
+        d.members.length === 0
+          ? "(无成员)"
+          : d.members.map((m) => `${m.userId}  ${m.name}  [${ROLE_LABEL[m.role] ?? m.role}]  added=${m.addedAt}`).join("\n"),
+      );
+    });
+
+  cli
+    .command("member candidates <pid>", "协同项目：列出站内可添加的成员候选（仅项目创建者）")
+    .option("--json", "输出单行 JSON")
+    .action(async (pid: string, opts: OutputOptions) => {
+      const client = readClientOrExit();
+      const r = await runCollab(opts, () => collabMemberCandidates(client, pid));
+      outputResult(r, opts, (d) =>
+        d.users.length === 0
+          ? "(无可添加账号)"
+          : d.users.map((u) => `${u.id}  ${u.name}${u.isMember ? "  [已是成员]" : ""}`).join("\n"),
+      );
+    });
+
+  cli
+    .command("member add <pid> <userOrId>", "协同项目：按用户名或用户 ID 添加成员（仅项目创建者）")
+    .option("--role <role>", "角色：member（默认）| admin", { default: "member" })
+    .option("--json", "输出单行 JSON")
+    .action(async (pid: string, userOrId: string, opts: OutputOptions & { role?: string }) => {
+      const client = readClientOrExit();
+      const r = await runCollab(opts, () => {
+        const role = rawFlag("role", opts.role) ?? "member";
+        if (role !== "member" && role !== "admin") {
+          throw new CollabOpError(400, "validation_error", "--role 只能是 member 或 admin");
+        }
+        return collabMemberAdd(client, pid, String(userOrId), role);
+      });
+      outputResult(r, opts, (d) => `[prd] ✓ 已添加成员 ${d.member.name}（${ROLE_LABEL[d.member.role] ?? d.member.role}）`);
+    });
+
+  cli
+    .command("member role <pid> <uid> <role>", "协同项目：修改成员角色为 admin 或 member（仅项目创建者）")
+    .option("--json", "输出单行 JSON")
+    .action(async (pid: string, uid: string, role: string, opts: OutputOptions) => {
+      const client = readClientOrExit();
+      const r = await runCollab(opts, () => {
+        if (role !== "member" && role !== "admin") {
+          throw new CollabOpError(400, "validation_error", "角色只能是 member 或 admin");
+        }
+        return collabMemberSetRole(client, pid, uid, role);
+      });
+      outputResult(r, opts, (d) => `[prd] ✓ 已将 ${d.member.name} 的角色调整为 ${ROLE_LABEL[d.member.role] ?? d.member.role}`);
+    });
+
+  cli
+    .command("member remove <pid> <uid>", "协同项目：移除项目成员（仅项目创建者）")
+    .option("--yes", "跳过二次确认")
+    .option("--json", "输出单行 JSON")
+    .action(async (pid: string, uid: string, opts: OutputOptions & { yes?: boolean }) => {
+      const ok = await confirmDestructive(`确认从项目 ${pid} 移除成员 ${uid}？`, !!opts.yes);
+      if (!ok) {
+        outputResult({ cancelled: true, projectId: pid, userId: uid }, opts, () => "[prd] 已取消");
+        return;
+      }
+      const client = readClientOrExit();
+      const r = await runCollab(opts, () => collabMemberRemove(client, pid, uid));
+      outputResult(r, opts, (d) => `[prd] ✓ 已移除成员 ${d.removed}`);
     });
 
   cli

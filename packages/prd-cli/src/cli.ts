@@ -6,6 +6,8 @@ import { resolve } from "node:path";
 import { stdin as input, stdout as output } from "node:process";
 import { cac } from "cac";
 import { ApiClient, printAuthenticationHint } from "./lib/api-client";
+import { CLI_VERSION, resolveDefaultEndpoint } from "./lib/config";
+import { gitIdentity, gitVersion } from "./lib/git";
 import { startOAuthFlow } from "./lib/oauth";
 import { packDirectoryToZip } from "./lib/packer";
 import {
@@ -27,6 +29,7 @@ import {
   collabAssociation,
   collabPush,
   doctorCollabLines,
+  doctorCollabState,
   isCollabPushTarget,
   printCollabPush,
   rawFlag,
@@ -38,16 +41,15 @@ import {
 // S12 一次性 deprecation：检测到 PRD_MCP_* 旧环境变量给提示但不阻塞
 if (Object.keys(process.env).some((k) => k.startsWith("PRD_MCP_"))) {
   console.error(
-    "[prd] 注意：检测到 PRD_MCP_* 环境变量。prd-mcp 已在 S12 废弃，请改用 PRD-Lab Skill（详见主站设置页）。",
+    "[prd] 注意：检测到 PRD_MCP_* 环境变量。旧独立包 prd-mcp 已废弃，请改用新版 prd mcp 或 PRD-Lab Skill（详见主站「接入 AI 工具」页）。",
   );
 }
 
 const cli = cac("prd");
 
-// 默认走 nginx :80（生产配置；docs/00 §技术栈 + docker/nginx.conf 一致）。
-// 本地 dev（pnpm dev:main 直监 :3000）请用 PRD_ENDPOINT=http://localhost:3000 prd login
-// 或 prd login --endpoint http://localhost:3000 覆盖。
-const DEFAULT_ENDPOINT = process.env.PRD_ENDPOINT || "http://app.local";
+// 默认端点优先级：PRD_ENDPOINT 环境变量 > Skill 包内 config.json > http://app.local
+const DEFAULT_ENDPOINT_INFO = resolveDefaultEndpoint();
+const DEFAULT_ENDPOINT = DEFAULT_ENDPOINT_INFO.endpoint;
 
 function readClientOrExit(): ApiClient {
   const rc = readUserRc();
@@ -74,14 +76,18 @@ function shortSha(sha: string): string {
 cli
   .command("login", "通过浏览器授权 CLI 拿 API token")
   .option("--endpoint <url>", "主站地址", { default: DEFAULT_ENDPOINT })
-  .action(async (opts: { endpoint: string }) => {
+  .option("--app <name>", "授权页显示的工具名（如 Claude Code / Cursor）")
+  .action(async (opts: { endpoint: string; app?: string }) => {
     const { hostname } = await import("node:os");
-    console.log(`[prd] 正在请求授权 (${opts.endpoint})...`);
+    const endpoint = (rawFlag("endpoint", opts.endpoint) ?? opts.endpoint).replace(/\/+$/, "");
+    const app = rawFlag("app", opts.app);
+    console.log(`[prd] 正在请求授权 (${endpoint})...`);
     const { token } = await startOAuthFlow({
-      endpoint: opts.endpoint,
+      endpoint,
       clientHostname: hostname(),
+      app,
     });
-    writeUserRc({ endpoint: opts.endpoint, token });
+    writeUserRc({ endpoint, token });
     console.log(`[prd] 授权成功，token 已写入 ${getUserRcPath()}`);
   });
 
@@ -97,8 +103,102 @@ cli.command("whoami", "显示当前 token 对应用户").action(async () => {
 });
 
 // ---- prd doctor ----
-cli.command("doctor", "自诊断：rc 文件 / endpoint / token 三项检查").action(async () => {
-  let allOk = true;
+cli
+  .command("doctor", "自诊断：rc 文件 / endpoint / token 三项检查")
+  .option("--json", "输出结构化 JSON 诊断结果（含 CLI 版本、协同能力探测、Git 身份与目录状态）")
+  .action(async (opts: { json?: boolean }) => {
+    if (opts.json) {
+      const rc = readUserRc();
+      const endpoint = rc?.endpoint ?? DEFAULT_ENDPOINT;
+      const endpointSource = rc ? "user_rc" : DEFAULT_ENDPOINT_INFO.source;
+      const issues: Array<{ code: string; message: string; hint: string }> = [];
+      let reachable = false;
+      let tokenValid = false;
+      let user: Record<string, unknown> | null = null;
+      let collabEnabled: boolean | null = null;
+
+      if (!rc) {
+        issues.push({
+          code: "not_logged_in",
+          message: "~/.prdrc 不存在或字段不全",
+          hint: `运行 prd login --endpoint ${endpoint} 完成浏览器授权`,
+        });
+      }
+
+      // 探测服务端协同能力（不需登录；用于判断新建项目能否走协同项目）
+      try {
+        const capRes = await fetch(new URL("/api/collab/v1", endpoint).toString());
+        reachable = true;
+        collabEnabled = capRes.status === 200;
+      } catch {
+        // 下面 /api/v1/me 会进一步判定不可达
+      }
+
+      if (rc) {
+        try {
+          const url = new URL("/api/v1/me", rc.endpoint).toString();
+          const res = await fetch(url, {
+            headers: { authorization: `Bearer ${rc.token}` },
+          });
+          reachable = true;
+          if (res.ok) {
+            tokenValid = true;
+            user = (await res.json()) as Record<string, unknown>;
+          } else if (res.status === 401) {
+            issues.push({
+              code: "token_invalid",
+              message: "token 无效或已撤销 (HTTP 401)",
+              hint: `运行 prd login --endpoint ${rc.endpoint} 重新授权`,
+            });
+          } else {
+            issues.push({
+              code: "endpoint_error",
+              message: `endpoint 返回 HTTP ${res.status}`,
+              hint: `检查 endpoint 是否正确：${rc.endpoint}`,
+            });
+          }
+        } catch (e) {
+          issues.push({
+            code: "endpoint_unreachable",
+            message: `endpoint 不可达：${(e as Error).message}`,
+            hint: `检查网络或确认站点地址：${rc.endpoint}`,
+          });
+        }
+      }
+
+      const cwd = process.cwd();
+      const gv = gitVersion();
+      const gid = gv ? gitIdentity(cwd) : { name: null, email: null };
+      const projectRc = readProjectRc(cwd);
+      const collabDir = await doctorCollabState(cwd);
+      const directory = collabDir
+        ? { cwd, ...collabDir }
+        : projectRc
+          ? { cwd, kind: "upload", source: "rc", projectName: projectRc.projectName, versionName: projectRc.versionName, endpoint: projectRc.endpoint ?? null }
+          : { cwd, kind: "none", source: "none" };
+
+      const ok = issues.length === 0;
+      console.log(
+        JSON.stringify({
+          ok,
+          cliVersion: CLI_VERSION,
+          endpoint,
+          endpointSource,
+          loggedIn: rc !== null,
+          reachable,
+          tokenValid,
+          user,
+          collabEnabled,
+          git: { available: gv !== null, version: gv, userName: gid.name, userEmail: gid.email },
+          directory,
+          issues,
+        }),
+      );
+      if (!ok) process.exit(1);
+      return;
+    }
+
+    let allOk = true;
   function pass(label: string, detail = "") {
     console.log(`  ✓ ${label}${detail ? "  " + detail : ""}`);
   }
@@ -213,6 +313,7 @@ cli
   .option("--project <name>", "覆盖 .prdrc.json projectName")
   .option("--version <name>", "覆盖 .prdrc.json versionName")
   .option("--renderer <name>", "文件预览方法（default / pm-canvas / ...），默认 default")
+  .option("--force-new", "内容与现有活跃快照完全相同时强制新建独立快照")
   .option("--no-interactive", "禁止交互（CI / MCP 场景）")
   .option("--json", "stdout 输出单行 JSON（含 snapshot.id 等下游必需字段）；进度信息走 stderr")
   .action(
@@ -224,6 +325,7 @@ cli
         project?: string;
         version?: string;
         renderer?: string;
+        forceNew?: boolean;
         interactive: boolean;
         json?: boolean;
       },
@@ -318,6 +420,7 @@ cli
           changeNote,
           uploaderType: "cli",
           renderer: flags.renderer,
+          forceNew: flags.forceNew,
         });
         if (result.status >= 400) {
           if (flags.json) {
@@ -405,7 +508,7 @@ registerCollabCommands(cli);
 
 cli.help();
 // 全局 version flag 用 --cli-version，避免与 `prd push --version <name>` 撞名
-cli.version("0.0.0", "-V, --cli-version");
+cli.version(CLI_VERSION, "-V, --cli-version");
 
 const multiWordCommandNames = cli.commands
   .map((c) => c.name)
@@ -428,4 +531,13 @@ function checkGitignore(cwd: string) {
   }
 }
 
-cli.parse();
+// cac@6.7.14 在 cli.version() 自定义 flag 名（如 --cli-version）时只检查 options.version，
+// 导致 -V / --cli-version 静默退出无输出；这里显式处理版本输出，同时保留 --help 与子命令。
+const parsed = cli.parse(process.argv, { run: false });
+if (!cli.matchedCommand && !parsed.options.help && parsed.options.cliVersion) {
+  console.log(`${cli.name}/${CLI_VERSION}`);
+  process.exit(0);
+}
+if (!parsed.options.help) {
+  cli.runMatchedCommand();
+}

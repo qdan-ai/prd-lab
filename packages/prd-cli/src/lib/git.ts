@@ -56,6 +56,30 @@ export function gitAvailable(): boolean {
   }
 }
 
+export function gitVersion(): string | null {
+  try {
+    const r = git(process.cwd(), ["--version"]);
+    return r.code === 0 ? r.stdout.trim() : null;
+  } catch {
+    return null;
+  }
+}
+
+/** 读取指定目录生效的 Git 提交身份（优先仓库本地配置，回退全局配置）。 */
+export function gitIdentity(cwd: string): { name: string | null; email: string | null } {
+  try {
+    const dir = existsSync(cwd) ? cwd : process.cwd();
+    const n = git(dir, ["config", "--get", "user.name"]);
+    const e = git(dir, ["config", "--get", "user.email"]);
+    return {
+      name: n.code === 0 && n.stdout.trim() ? n.stdout.trim() : null,
+      email: e.code === 0 && e.stdout.trim() ? e.stdout.trim() : null,
+    };
+  } catch {
+    return { name: null, email: null };
+  }
+}
+
 /** cwd 是否位于某个 Git 工作区内（返回工作区根目录）。 */
 export function repoRoot(cwd: string): string | null {
   if (!existsSync(cwd)) return null;

@@ -132,51 +132,21 @@ docker compose -f docker/docker-compose.prod.yml --env-file .env up -d --force-r
 
 ---
 
-## AI / CLI 调用路径（推荐）
+## AI / Skill / MCP 接入（推荐）
 
-PM 在 Claude Code 里生成原型后，让 AI 直接发版，不必手动点 GUI。
+PM 无需克隆 PRD-Lab 源码、无需装 pnpm：登录主站右上角头像 → **「接入 AI 工具」**（`/settings/tokens`），点击 **「下载 Skill」** 拿到一站式 `prd-publish-skill.zip`（内置零依赖单文件 `scripts/prd.cjs`、本站地址 `config.json`、`AGENTS.md` 索引脚本与 diff 采集脚本），按页面提示解压到所用 Agent 工具（支持 Claude Code、Cursor、Codex、Antigravity、Trae、OpenCode、WorkBuddy）即可直接用自然语言上传方案、自动维护索引与版本描述、生成分享链接或对比版本差异。
 
-### 安装 prd CLI
+同一份 `scripts/prd.cjs` 亦内置 stdio MCP（`node <skill路径>/scripts/prd.cjs mcp`，共 27 个工具），可在支持 MCP 的客户端直接挂载。
+
+### 开发者本地构建 CLI
 
 ```bash
 pnpm --filter @prd-lab/prd-cli build
-sudo ln -s "$(pwd)/packages/prd-cli/dist/cli.js" /usr/local/bin/prd
-
-prd login    # 浏览器跳到 /cli/auth 点授权，token 落 ~/.prdrc (mode 0600)
-prd doctor   # 自诊断：rc / endpoint / token 三项
+# 产出 packages/prd-cli/dist/cli.js（开发用）与 dist/prd.cjs（零依赖单文件）
 ```
 
-### 常用子命令
-
-```bash
-cd ~/path/to/your-demo
-prd push --change-note "v1 初版"   # 首次会问 project/version 名字，自动写 .prdrc.json
-```
-
-| 命令 | 说明 |
-|---|---|
-| `prd login` / `whoami` / `doctor` | 鉴权 / 自检 |
-| `prd auth list` / `auth revoke <id>` | API token 管理 |
-| `prd list projects \| versions <pid> \| snapshots <vid> [--json]` | 列项目 / 方案 / 版本 |
-| `prd project \| version \| snapshot create\|rename\|archive` | 各层 CRUD |
-| `prd push [dir] [--change-note <t>] [--auto-note] [--json]` | 打包上传，`--json` 返含 snapshot.id 的单行 JSON |
-| `prd share create <sid> --random --rotate --json` | 创建分享 + CLI 本地生成 6 位数密码 |
-| `prd share list <sid>` / `share revoke <id>` | 分享管理 |
-| `prd export <versionId> -o out.zip` | 下载导出 zip |
-
-> CLI 端点默认 `http://app.local`；走 dev :3000 用 `PRD_ENDPOINT=http://localhost:3000 prd ...`。
-
-### Claude Code Skill 接入
-
-主站 `/settings/tokens` 页有「下载 Skill」按钮，下发 zip 含 `SKILL.md` + 对话样例：
-
-```bash
-unzip prd-publish-skill.zip -d ~/.claude/skills/
-```
-
-装好重启 Claude Code，直接说自然语言（例如「把这个 demo 推到 PRD-Lab，老板要看」），Claude 会按 SKILL.md 自动跑：列项目让你选 → `prd push --json` → `prd share create --random --rotate --json` → 把链接 + 密码回给你。
-
-> token 仅从 `~/.prdrc` 读，**不要**写进 SKILL.md 或仓库（防泄漏）。同 sha256 二次 push 命中 24h Idempotency-Key，不重复创建。
+> 常用命令：`prd login` / `whoami` / `doctor [--json]`、`prd list`、`prd project`、`prd version create|edit|index-check|preview-link|submit|withdraw|review|approve|return|abandon|resume`、`prd push [--force-new]`、`prd pull`、`prd share list|create|password|revoke`、`prd member list|candidates|add|role|remove`、`prd mcp`。
+> token 仅存于 `~/.prdrc`（mode 0600），**不要**写进 SKILL.md 或仓库。
 
 ---
 

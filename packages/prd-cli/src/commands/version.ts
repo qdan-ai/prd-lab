@@ -3,6 +3,7 @@ import { API } from "../lib/api-paths";
 import { readClientOrExit } from "../lib/client";
 import { confirmDestructive } from "../lib/confirm";
 import { outputError, outputResult, type OutputOptions } from "../lib/output";
+import { getCollabVersion } from "../lib/collab-api";
 import { collabVersionCreate } from "./collab";
 
 type CollabVersionFlags = { number?: string; goal?: string; description?: string; revisionOf?: string };
@@ -43,6 +44,42 @@ export function registerVersionCommands(cli: CAC): void {
     .action(async (vid: string, newName: string, opts: OutputOptions) => {
       const client = readClientOrExit();
       const res = await client.patchJson<VersionRow>(API.version(vid), { name: newName });
+      if (res.status === 409 && res.error?.error_code === "collab_requires_new_client") {
+        outputError(
+          {
+            status: 400,
+            error_code: "unsupported_project_kind",
+            message: `协同项目修改版本信息请改用：prd version edit ${vid} --name "${newName}"`,
+          },
+          opts,
+        );
+      }
+      if (res.status === 404) {
+        const collab = await getCollabVersion(client, vid).catch(() => null);
+        if (collab) {
+          outputError(
+            {
+              status: 400,
+              error_code: "unsupported_project_kind",
+              message: `协同项目修改版本信息请改用：prd version edit ${vid} --name "${newName}"`,
+            },
+            opts,
+          );
+        }
+      }
+      if (res.status === 404) {
+        const collab = await getCollabVersion(client, vid).catch(() => null);
+        if (collab) {
+          outputError(
+            {
+              status: 400,
+              error_code: "unsupported_project_kind",
+              message: `协同版本修改信息请改用：prd version edit ${vid} --name "${newName}"`,
+            },
+            opts,
+          );
+        }
+      }
       if (res.status !== 200 || !res.data) {
         outputError({ status: res.status, ...res.error }, opts);
       }
@@ -65,6 +102,42 @@ export function registerVersionCommands(cli: CAC): void {
       }
       const client = readClientOrExit();
       const res = await client.delete(API.version(vid));
+      if (res.status === 409 && res.error?.error_code === "collab_requires_new_client") {
+        outputError(
+          {
+            status: 400,
+            error_code: "unsupported_project_kind",
+            message: `协同项目放弃版本请改用：prd version abandon ${vid} --yes`,
+          },
+          opts,
+        );
+      }
+      if (res.status === 404) {
+        const collab = await getCollabVersion(client, vid).catch(() => null);
+        if (collab) {
+          outputError(
+            {
+              status: 400,
+              error_code: "unsupported_project_kind",
+              message: `协同项目放弃版本请改用：prd version abandon ${vid} --yes`,
+            },
+            opts,
+          );
+        }
+      }
+      if (res.status === 404) {
+        const collab = await getCollabVersion(client, vid).catch(() => null);
+        if (collab) {
+          outputError(
+            {
+              status: 400,
+              error_code: "unsupported_project_kind",
+              message: `协同版本请改用：prd version abandon ${vid} --yes`,
+            },
+            opts,
+          );
+        }
+      }
       if (res.status !== 204) {
         outputError({ status: res.status, ...res.error }, opts);
       }

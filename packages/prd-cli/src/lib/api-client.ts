@@ -12,6 +12,7 @@ export interface ApiClientOptions {
 export interface ApiErrorBody {
   error_code?: string;
   message?: string;
+  details?: Record<string, unknown>;
 }
 
 export const REAUTHORIZATION_HINT = "API Token 无效或已撤销，请运行 prd login 重新登录并授权；自定义服务请带 --endpoint。";

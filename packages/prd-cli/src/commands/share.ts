@@ -6,7 +6,7 @@ import { generateSharePassword } from "../lib/share-password";
 import { readProjectRc } from "../lib/rc";
 import { resolveProjectVersion } from "../lib/upload";
 import type { ApiClient } from "../lib/api-client";
-import { collabFail, resolveCollabShareTarget } from "./collab";
+import { collabFail, rawFlag, resolveCollabShareTarget } from "./collab";
 
 interface ActiveShare {
   shareId: string;
@@ -97,8 +97,8 @@ export function registerShareCommands(cli: CAC): void {
         // 密码可选：--password 显式设密码 > --random 随机生成 > 默认无密码。
         let password: string | null;
         if (opts.password != null) {
-          // cac 会把纯数字 flag 解析为 number，强制转字符串再校验/提交
-          password = String(opts.password);
+          // cac 会把纯数字 flag 解析为 number 并吞掉前导零，优先取原始 argv 字符串
+          password = rawFlag("password", opts.password) ?? String(opts.password);
           if (password.length < 6 || password.length > 200) {
             outputError(
               { status: 400, error_code: "validation_error", message: "password 长度需 6..200" },
@@ -182,6 +182,93 @@ export function registerShareCommands(cli: CAC): void {
           `${d.shareId}  ${d.hasPassword ? "有密码" : "无密码"}  pv=${d.passwordVersion}  ${d.createdAt}\n  url: ${shareUrl}`,
       );
     });
+
+  cli
+    .command("share password [vid]", "原地设置、修改或移除已有分享链接的访问密码（不换链接）")
+    .option("--set <pw>", "设置或修改为指定密码（6-200 字符）")
+    .option("--random", "由 CLI 用 crypto.randomInt 生成 6 位数访问密码")
+    .option("--remove", "移除当前访问密码（改为无密码访问）")
+    .option("--json", "输出单行 JSON")
+    .action(
+      async (
+        vidArg: string | undefined,
+        opts: OutputOptions & { set?: string; random?: boolean; remove?: boolean },
+      ) => {
+        const rawSet = rawFlag("set", opts.set);
+        const modeCount = (rawSet !== undefined ? 1 : 0) + (opts.random ? 1 : 0) + (opts.remove ? 1 : 0);
+        if (modeCount !== 1) {
+          outputError(
+            {
+              status: 400,
+              error_code: "validation_error",
+              message: "请精确指定一种操作：--set <密码>、--random 或 --remove",
+            },
+            opts,
+          );
+        }
+
+        let action: "set" | "remove";
+        let password: string | null = null;
+        if (opts.remove) {
+          action = "remove";
+        } else {
+          action = "set";
+          password = rawSet !== undefined ? rawSet : generateSharePassword();
+          if (password.length < 6 || password.length > 200) {
+            outputError(
+              { status: 400, error_code: "validation_error", message: "password 长度需 6..200" },
+              opts,
+            );
+          }
+        }
+
+        const client = readClientOrExit();
+        const collab = await resolveCollabShareTarget(client, vidArg).catch((e) => collabFail(e, opts));
+        const vid = collab ? collab.versionId : await resolveVid(client, vidArg, opts);
+
+        const listRes = await client.get<GetShareResponse>(API.versionShares(vid));
+        if (listRes.status !== 200 || !listRes.data) {
+          outputError({ status: listRes.status, ...listRes.error }, opts);
+        }
+        const existing = listRes.data!.share;
+        if (!existing) {
+          outputError(
+            {
+              status: 404,
+              error_code: "share_not_found",
+              message: "当前没有活跃分享链接，请先 prd share create 创建",
+            },
+            opts,
+          );
+        }
+
+        const patchBody = action === "set" ? { action: "set", password } : { action: "remove" };
+        const patchRes = await client.patchJson<CreatedShareResponse>(API.share(existing!.shareId), patchBody);
+        if (patchRes.status !== 200 || !patchRes.data) {
+          outputError({ status: patchRes.status, ...patchRes.error }, opts);
+        }
+        const share = patchRes.data!.share;
+        const shareUrl = buildShareUrl(client.endpoint, share.shareId);
+        const payload = {
+          shareId: share.shareId,
+          shareUrl,
+          password,
+          hasPassword: share.hasPassword,
+          passwordVersion: share.passwordVersion,
+          createdAt: share.createdAt,
+          ...(collab ? { kind: "collab" as const, projectId: collab.project.id } : {}),
+        };
+        outputResult(payload, opts, (d) =>
+          d.hasPassword
+            ? [
+                `[prd] ✓ 已更新访问密码（原分享链接保持不变）`,
+                `      链接: ${d.shareUrl}`,
+                `      密码: ${d.password}  (只显示一次，请保存)`,
+              ].join("\n")
+            : [`[prd] ✓ 已移除访问密码（原分享链接保持不变）`, `      链接: ${d.shareUrl}`].join("\n"),
+        );
+      },
+    );
 
   cli
     .command("share revoke <shareId>", "撤销分享链接")

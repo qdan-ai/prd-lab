@@ -7,11 +7,18 @@ import type { ApiClient } from "./api-client";
  */
 
 export const COLLAB_API = {
+  capabilities: "/api/collab/v1",
   projects: "/api/collab/v1/projects",
   project: (pid: string) => `/api/collab/v1/projects/${pid}`,
   projectVersions: (pid: string) => `/api/collab/v1/projects/${pid}/versions`,
+  projectMembers: (pid: string) => `/api/collab/v1/projects/${pid}/members`,
+  projectMemberCandidates: (pid: string) => `/api/collab/v1/projects/${pid}/member-candidates`,
+  projectMember: (pid: string, uid: string) => `/api/collab/v1/projects/${pid}/members/${uid}`,
+  projectShare: (pid: string) => `/api/collab/v1/projects/${pid}/share`,
   version: (vid: string) => `/api/collab/v1/versions/${vid}`,
-  versionAction: (vid: string, action: "submit" | "withdraw" | "approve" | "return") =>
+  versionIndexCheck: (vid: string) => `/api/collab/v1/versions/${vid}/index-check`,
+  versionPreviewLink: (vid: string) => `/api/collab/v1/versions/${vid}/preview-link`,
+  versionAction: (vid: string, action: "submit" | "withdraw" | "approve" | "return" | "abandon" | "resume") =>
     `/api/collab/v1/versions/${vid}/${action}`,
 } as const;
 
@@ -88,6 +95,39 @@ export interface ActionResponse {
   attemptId?: string;
 }
 
+export interface IndexCheckResponse {
+  contractVersion: number;
+  commitOid: string;
+  indexReport: { ok: boolean; problems: Array<{ code: string; message: string; path?: string }> };
+}
+
+export interface PreviewLinkResponse {
+  contractVersion: number;
+  url: string;
+  expiresAt: string;
+}
+
+export interface CollabMember {
+  userId: string;
+  name: string;
+  role: "lead" | "admin" | "member";
+  addedAt: string;
+}
+
+export interface MemberCandidate {
+  id: string;
+  name: string;
+  isMember: boolean;
+}
+
+export interface CollabCapabilities {
+  contractVersion: number;
+  apiPrefix: string;
+  gitUrlPrefix: string;
+  authorizeUrl: string;
+  limits?: Record<string, number>;
+}
+
 /** 业务失败：与主站错误体同形，CLI 统一非零退出，MCP 转成 isError。 */
 export class CollabOpError extends Error {
   constructor(
@@ -101,8 +141,8 @@ export class CollabOpError extends Error {
   }
 }
 
-export function fail(res: { status: number; error?: { error_code?: string; message?: string } }): never {
-  throw new CollabOpError(res.status, res.error?.error_code ?? "unknown", res.error?.message ?? "");
+export function fail(res: { status: number; error?: { error_code?: string; message?: string; details?: Record<string, unknown> } }): never {
+  throw new CollabOpError(res.status, res.error?.error_code ?? "unknown", res.error?.message ?? "", res.error?.details);
 }
 
 export function flatCards(list: VersionListResponse): CollabVersionCard[] {

@@ -138,6 +138,8 @@ export interface UploadOptions {
    * 注册表未知 renderer → 后端返 400 unknown_renderer + supported。
    */
   renderer?: string;
+  /** 内容与现有活跃快照完全相同时是否强制新建独立快照（对应后端 force_new=true） */
+  forceNew?: boolean;
 }
 
 export interface UploadResult {
@@ -165,6 +167,9 @@ export async function uploadSnapshot(
   form.append("uploader_type", opts.uploaderType);
   if (opts.renderer && opts.renderer.trim()) {
     form.append("renderer", opts.renderer.trim());
+  }
+  if (opts.forceNew) {
+    form.append("force_new", "true");
   }
   form.append("file", blob, basename(opts.zipPath));
 

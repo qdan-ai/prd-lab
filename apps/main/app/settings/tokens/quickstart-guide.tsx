@@ -1,31 +1,40 @@
 "use client";
 
 import { useState } from "react";
-import { toast } from "sonner";
-import { Check, ChevronDown, ChevronRight, Copy, Sparkles, Terminal } from "lucide-react";
+import Link from "next/link";
+import { Check, ChevronDown, ChevronRight, Sparkles, Terminal } from "lucide-react";
 import { cn } from "@/lib/utils";
 
 /**
- * 给小白看的"AI 调用上手指南"。
- * 5 步故事化引导：装 → 登入 → 自检 → 上传 → AI 实战。
- * 每步含解释 + 命令复制 + 常见报错排查。
+ * 面向 PM 的「3 步零源码上手指南」：
+ *   前置（Node 20+ / Git / 个人密码）→ Step 1 装 Skill → Step 2 首次浏览器授权 → Step 3 一句话发版与协作。
  */
-export function QuickstartGuide() {
+export function QuickstartGuide({
+  origin,
+  needsPersonalPassword,
+  setPasswordHref,
+}: {
+  origin: string;
+  needsPersonalPassword: boolean;
+  setPasswordHref: string;
+}) {
+  const displayOrigin = origin || "https://your-prd-lab.example.com";
+
   return (
     <section className="mt-6 bg-white border border-ink-200 rounded-[var(--radius-lg)] p-5">
       <header className="mb-4">
         <h2 className="text-[15px] font-medium text-ink-900 flex items-center gap-1.5">
           <Sparkles size={14} strokeWidth={2.25} className="text-ink-700" />
-          4 步把 AI 接上来
+          3 步上手：装完 Skill 就能指挥 Agent
         </h2>
         <p className="text-[12px] text-ink-500 mt-1 leading-relaxed">
-          第一次跟着做约 5 分钟。开始前先核对下面三项前置：
+          无需克隆 PRD-Lab 源码，也无需安装 pnpm。只需确认下面三项环境条件：
         </p>
       </header>
 
       <ul className="mb-4 bg-ink-50 border border-ink-200 rounded-[var(--radius-md)] p-3 space-y-1.5">
-        <Prereq label="装了 Node 20+">
-          终端跑 <Code>node -v</Code> 验证。没装的话从{" "}
+        <Prereq label="本机装有 Node 20+">
+          终端跑 <Code>node -v</Code> 验证。没装的话到{" "}
           <a
             href="https://nodejs.org/"
             target="_blank"
@@ -34,47 +43,58 @@ export function QuickstartGuide() {
           >
             nodejs.org
           </a>{" "}
-          下"LTS"版本一路下一步。
+          下载 LTS 版本一路下一步即可。
         </Prereq>
-        <Prereq label="装了 pnpm 10">
-          终端跑 <Code>pnpm -v</Code> 验证。没装的话跑{" "}
-          <Code>npm install -g pnpm@10</Code>（用上面装的 Node 自带的 npm）。
+        <Prereq label="协同项目需装有 Git">
+          终端跑 <Code>git --version</Code> 验证（macOS 会自动引导装 Command Line Tools；Windows 装{" "}
+          <a
+            href="https://git-scm.com/downloads"
+            target="_blank"
+            rel="noreferrer"
+            className="text-ink-900 underline underline-offset-2 hover:text-ink-700"
+          >
+            Git for Windows
+          </a>
+          ）。
         </Prereq>
-        <Prereq label="本地已 git clone PRD-Lab 仓库">
-          不确定就跑 <Code>cd ~/path/to/PRD-Lab && ls</Code> 看到{" "}
-          <Code>apps/</Code>、<Code>packages/</Code> 就对了。
+        <Prereq label="账号已设置个人密码">
+          {needsPersonalPassword ? (
+            <>
+              你当前是共享密码登录，
+              <Link
+                href={setPasswordHref}
+                className="text-ink-900 font-medium underline underline-offset-2 hover:text-ink-700"
+              >
+                点此先设置个人密码
+              </Link>
+              （否则授权页会拦截）。
+            </>
+          ) : (
+            <>已就绪，可通过浏览器一键授权签发个人 Token。</>
+          )}
         </Prereq>
       </ul>
 
       <ol className="space-y-3">
         <Step
           n={1}
-          title="装 prd 命令行工具"
-          summary="一次性，3 行命令"
+          title="下载并解压 Skill 到你的 Agent 目录"
+          summary="1 行命令，内置 CLI + MCP + 本站配置"
           body={
             <>
               <p className="text-[12px] text-ink-600 leading-relaxed mb-2">
-                把 <Code>prd</Code> 装到全局，任意终端都能跑。
+                点击{" "}
+                <a
+                  href="#skill-download"
+                  className="text-ink-900 underline underline-offset-2 hover:text-ink-700"
+                >
+                  上方「下载一站式 Skill」卡片
+                </a>
+                的<strong className="text-ink-900">「下载 Skill」</strong>，选中你日常使用的工具（Claude Code / Cursor / Codex / Antigravity / Trae / OpenCode / WorkBuddy），复制并执行解压命令。
               </p>
-              <Cmd>{`# 在 PRD-Lab 项目根目录下执行
-pnpm install                                  # 首次需要
-pnpm --filter @prd-lab/prd-cli build
-
-# 软链到全局 PATH（二选一）：
-# ① 免 sudo（推荐，若 ~/.local/bin 已在 PATH）
-ln -sf "$(pwd)/packages/prd-cli/dist/cli.js" ~/.local/bin/prd
-# ② 或装到 /usr/local/bin（需 sudo 密码）
-sudo ln -sf "$(pwd)/packages/prd-cli/dist/cli.js" /usr/local/bin/prd
-
-# 验证
-prd --help`}</Cmd>
               <Tip>
-                看到 <Code>prd/0.0.0</Code> 开头的帮助信息就是装好了。
-              </Tip>
-              <Tip>
-                <strong>Windows 用户</strong>：用管理员 PowerShell 跑 <Code>New-Item</Code>{" "}
-                软链 <Code>prd.cmd</Code> 到 System32；或者跳过软链，以后每次都用绝对路径调{" "}
-                <Code>dist\cli.js</Code>。
+                下载的 zip 里已自动包含零依赖单文件 <Code>scripts/prd.cjs</Code> 和指向本站的{" "}
+                <Code>config.json</Code>，<strong>不需要</strong>再单独安装 CLI。
               </Tip>
             </>
           }
@@ -82,28 +102,18 @@ prd --help`}</Cmd>
 
         <Step
           n={2}
-          title="终端登入：prd login"
-          summary={`浏览器点一下"授权"就完了`}
+          title="首次对话自动完成浏览器授权"
+          summary="浏览器点一下「授权」，Token 自动写入本机"
           body={
             <>
               <p className="text-[12px] text-ink-600 leading-relaxed mb-2">
-                跑下面这行命令，会自动打开浏览器跳到本站的授权页：
+                打开你的 Agent 进入方案目录，直接说一句「把这个方案上传到 PRD-Lab」。首次使用时 Agent 会先自检登录态，发现未登录会拉起（或给你）授权链接，在浏览器核对姓名后点{" "}
+                <strong className="text-ink-900">「授权并返回」</strong> 即可完成，Token 安全落在{" "}
+                <Code>~/.prdrc</Code>（权限 0600，绝不进入项目目录）。
               </p>
-              <Cmd>{`prd login`}</Cmd>
-              <ul className="text-[12px] text-ink-600 space-y-1 mt-2 list-disc pl-5">
-                <li>
-                  浏览器里点 <strong className="text-ink-900">"授权并返回 CLI"</strong> 按钮 → token 自动写入本机。
-                </li>
-                <li>
-                  终端显示 <Code>[prd] 授权成功</Code> 就 OK 了。
-                </li>
-                <li className="text-ink-500">
-                  没自动开浏览器？复制终端打印的那行授权链接，手动粘贴到浏览器打开即可。
-                </li>
-              </ul>
               <Tip>
-                如果你是开发者在本机跑 <Code>pnpm dev:main</Code>（:3000）而非 nginx app.local：用{" "}
-                <Code>prd login --endpoint http://localhost:3000</Code> 指向 dev 端口。
+                如果 Agent 处于受限沙箱无法启动本机回调，把 Agent 给你的那行{" "}
+                <Code>login --endpoint {displayOrigin}</Code> 命令粘贴到本机终端执行一次即可，之后全程自动复用。
               </Tip>
             </>
           }
@@ -111,85 +121,46 @@ prd --help`}</Cmd>
 
         <Step
           n={3}
-          title="自检：prd doctor"
-          summary="三项 ✓ 就万事俱备"
+          title="一句话指挥上传、协同定稿与查变化"
+          summary="默认建协同项目 · 自动补索引与版本描述 · 默认给分享链接"
           body={
             <>
               <p className="text-[12px] text-ink-600 leading-relaxed mb-2">
-                跑自检命令，确认登入态、服务器连接、token 都正常：
+                你可以直接用自然语言跟 Agent 说：
               </p>
-              <Cmd>{`prd doctor`}</Cmd>
-              <p className="text-[12px] text-ink-600 leading-relaxed mt-2 mb-1">期望输出：</p>
-              <pre className="px-3 py-2 bg-ink-100 rounded text-[11px] font-mono leading-relaxed text-ink-700">
-                {`  ✓ ~/.prdrc 存在
-  ✓ endpoint 可达 + token 有效
-  ✓ 一切正常`}
-              </pre>
-              <Tip>
-                自检挂在 <Code>endpoint 不可达</Code>？看 Step 2 的开发者提示——大概率是 dev 模式 endpoint 不对。
-              </Tip>
-            </>
-          }
-        />
-
-        <Step
-          n={4}
-          title="装 Skill，跟 AI 说一句话就发版"
-          summary="下载 Skill zip → 解压 → Claude Code 自动接管"
-          body={
-            <>
-              <p className="text-[12px] text-ink-600 leading-relaxed mb-2">
-                点{" "}
-                <a
-                  href="#skill-download"
-                  className="text-ink-900 underline underline-offset-2 hover:text-ink-700"
-                >
-                  下方"Claude Code 接入"卡片
-                </a>{" "}
-                的<strong className="text-ink-900">"下载 Skill"</strong>按钮，按提示命令解压到{" "}
-                <Code>~/.claude/skills/</Code>。然后
-                <strong className="text-ink-900">完全退出并重启 Claude Code</strong>
-                （首次新建 skills 目录必须重启 app 才会被扫描；之后改 skill 文件无需重启）。
-                重启后开一条新对话，cd 到任意 demo 目录
-                （例如 v0 / Lovable / Cursor 生成的项目根目录），跟 Claude 说：
-              </p>
-              <div className="bg-[color:var(--color-accent-bg)] border border-[color:var(--color-accent)]/30 rounded-[var(--radius-sm)] px-3 py-2 text-[12px] text-ink-800 leading-relaxed">
-                "把这个 demo 推到 PRD-Lab，老板要看"
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 mb-3">
+                <PromptCard text="把这个目录的方案上传到 PRD-Lab，新建项目叫「会员积分商城」" />
+                <PromptCard text="我刚改了规则和原型，再推一版上去并同步更新版本描述" />
+                <PromptCard text="给这个项目的分享链接原地加个 6 位随机密码" />
+                <PromptCard text="拉取这个项目的最新正式需求，对比 V1.0 和 V1.1 业务改了啥" />
               </div>
-              <p className="text-[12px] text-ink-600 leading-relaxed mt-2 mb-1.5">AI 会自动跑完这套流程并回你类似这样：</p>
+              <p className="text-[12px] text-ink-600 leading-relaxed mb-1.5">
+                上传完成后 Agent 会自动补齐根目录 <Code>AGENTS.md</Code> 项目索引、更新当前草稿版本描述，并默认生成或复用访客分享链接（普通成员无权建分享时自动降级返回在线预览链接）：
+              </p>
               <div className="relative pl-7 px-3 py-2 bg-[color:var(--color-success-bg)] border border-[color:var(--color-success)]/30 rounded text-[11px] font-mono leading-relaxed text-ink-800 whitespace-pre-wrap">
                 <Check
                   size={13}
                   strokeWidth={2.75}
                   className="absolute left-2.5 top-2.5 text-[color:var(--color-success)]"
                 />
-                {`已推送到 PRD-Lab！
+                {`已上传到协同项目「会员积分商城」· V1.0「初版方案」（草稿）
 
-  链接：http://101.96.194.178/share/abc123
-  密码：458912
+  项目页：${displayOrigin}/projects/<projectId>
+  分享链接：${displayOrigin}/share/abc123?version=<versionId>
+  索引检查：通过（已自动生成 AGENTS.md）
+  版本描述：
+    - 【新增】积分兑换主流程与订单页原型
 
-（密码仅显示这一次，建议私聊发老板不要群发）`}
+（分享链接默认无密码，需要加密码或改密码直接跟我说，链接地址不变。）`}
               </div>
-              <p className="text-[12px] text-ink-600 leading-relaxed mt-2">
-                把链接和密码私信发给老板即可。回工作台按{" "}
-                <kbd className="px-1 border border-ink-200 rounded text-[10px]">⌘K</kbd>{" "}
-                搜项目名也能看到你刚发的版本。
-              </p>
               <Tip>
-                首次发版会让你选项目和方案，选完会自动记到当前目录的 <Code>.prdrc.json</Code>，下次同目录推送就跳过选择直接发。
-              </Tip>
-              <Tip>
-                <strong>装好了 Skill 但 Claude 没反应？</strong> 检查三项：(1) 确认完全
-                <strong>退出并重启</strong>了 Claude Code（不是新开对话，是杀进程重启）；
-                (2) 解压后实际路径是 <Code>~/.claude/skills/prd-publish/SKILL.md</Code>，不是少一层；
-                (3) 在 Claude Code 里直接打 <Code>/prd-publish</Code> 看 skill 是否能被手动调起——
-                能就说明装上了，问题在触发文案；不能就是没装好。
+                <strong>装完没触发 Skill？</strong> 核对两项：(1) 解压后实际文件是{" "}
+                <Code>.../prd-publish/SKILL.md</Code>，不要多套一层目录；(2) 首次新建 skills 目录后重启对应 Agent 工具，或者顺手把上方可选面板里的 MCP 配置挂上。
               </Tip>
             </>
           }
         />
       </ol>
-
     </section>
   );
 }
@@ -239,43 +210,19 @@ function Step({
   );
 }
 
+function PromptCard({ text }: { text: string }) {
+  return (
+    <div className="bg-ink-50 border border-ink-200 rounded-[var(--radius-sm)] px-3 py-2 text-[12px] text-ink-800 leading-relaxed">
+      “{text}”
+    </div>
+  );
+}
+
 function Code({ children }: { children: React.ReactNode }) {
   return (
     <code className="font-mono text-[11px] bg-ink-100 px-1 py-px rounded text-ink-800">
       {children}
     </code>
-  );
-}
-
-function Cmd({ children, lang }: { children: string; lang?: string }) {
-  const [copied, setCopied] = useState(false);
-
-  function copy() {
-    void navigator.clipboard.writeText(children);
-    setCopied(true);
-    toast.success("已复制");
-    setTimeout(() => setCopied(false), 1500);
-  }
-
-  return (
-    <div className="relative group">
-      <pre className="px-3 py-2 pr-9 bg-ink-100 rounded text-[11px] font-mono leading-relaxed text-ink-800 overflow-x-auto whitespace-pre">
-        {children}
-      </pre>
-      <button
-        type="button"
-        onClick={copy}
-        className="absolute top-1.5 right-1.5 inline-flex items-center justify-center w-6 h-6 rounded-[var(--radius-sm)] text-ink-500 hover:text-ink-900 hover:bg-white opacity-60 hover:opacity-100 transition-all"
-        aria-label="复制"
-        title={lang ? `复制 ${lang}` : "复制"}
-      >
-        {copied ? (
-          <Check size={12} strokeWidth={2.5} className="text-[color:var(--color-success,#16a34a)]" />
-        ) : (
-          <Copy size={12} strokeWidth={2.25} />
-        )}
-      </button>
-    </div>
   );
 }
 

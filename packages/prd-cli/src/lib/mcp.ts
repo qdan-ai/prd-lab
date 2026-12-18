@@ -2,6 +2,7 @@ import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
 import { resolve } from "node:path";
 import type { Readable, Writable } from "node:stream";
+import { CLI_VERSION } from "./config";
 
 /**
  * `prd mcp`：stdio MCP 服务（设计 D10 / T8，AC-19）。手写最小 JSON-RPC 2.0（换行分隔的消息），
@@ -13,7 +14,7 @@ import type { Readable, Writable } from "node:stream";
  */
 
 export const MCP_PROTOCOL_VERSION = "2024-11-05";
-const SERVER_INFO = { name: "prd", version: "0.0.0" };
+const SERVER_INFO = { name: "prd", version: CLI_VERSION };
 
 export type ExecResult = { code: number; stdout: string; stderr: string };
 export type Exec = (args: string[], cwd: string) => Promise<ExecResult>;
@@ -69,6 +70,12 @@ const REV = { type: "integer", description: "乐观锁：版本 rev（来自 rev
 const DIR = str("工作目录（绝对路径；默认为 prd mcp 启动时的目录）");
 
 export const TOOLS: Tool[] = [
+  {
+    name: "doctor",
+    description: "环境自检：检查登录态、主站可达性、CLI 版本、服务端是否开启协同项目、Git 身份与当前目录关联状态（建议首次操作前先调）",
+    inputSchema: { type: "object", properties: { dir: DIR } },
+    argv: () => ["doctor", "--json"],
+  },
   {
     name: "list_projects",
     description: "列出可见项目（普通项目含方案与最新快照；协同项目 kind=collab）",
@@ -145,6 +152,7 @@ export const TOOLS: Tool[] = [
         project: str("项目名（普通项目）或协同项目 ID/名称"),
         version: str("方案名（普通项目）或版本编号/ID（协同项目）"),
         renderer: str("普通项目的预览方式：default | html-canvas | pm-canvas"),
+        forceNew: bool("普通项目：内容与现有快照相同时强制新建独立快照"),
       },
     },
     dirPositional: true,
@@ -156,6 +164,7 @@ export const TOOLS: Tool[] = [
       ...opt("--project", s(a, "project")),
       ...opt("--version", s(a, "version")),
       ...opt("--renderer", s(a, "renderer")),
+      ...(a.forceNew === true ? ["--force-new"] : []),
       "--no-interactive",
       "--json",
     ],
@@ -237,6 +246,67 @@ export const TOOLS: Tool[] = [
     ],
   },
   {
+    name: "edit_version",
+    description: "协同项目：修改草稿版本的名称、目标或描述（编号不可改；支持草稿推送后同步更新版本描述）",
+    inputSchema: {
+      type: "object",
+      properties: {
+        versionId: str("版本 ID"),
+        name: str("新的版本名称"),
+        goal: str("新的版本目标"),
+        description: str("新的版本描述：每行一条，可带「新增: / 调整: / 修复:」，或 JSON 数组"),
+        expectedRev: REV,
+      },
+      required: ["versionId"],
+    },
+    argv: (a) => [
+      "version",
+      "edit",
+      pos(a, "versionId"),
+      ...opt("--name", s(a, "name")),
+      ...opt("--goal", s(a, "goal")),
+      ...opt("--description", s(a, "description")),
+      ...opt("--expected-rev", s(a, "expectedRev")),
+      "--json",
+    ],
+  },
+  {
+    name: "index_check",
+    description: "协同项目：按该版本当前可见提交在服务端预检 AGENTS.md 项目索引（申请定稿前建议先调用）",
+    inputSchema: { type: "object", properties: { versionId: str("版本 ID") }, required: ["versionId"] },
+    argv: (a) => ["version", "index-check", pos(a, "versionId"), "--json"],
+  },
+  {
+    name: "preview_link",
+    description: "协同项目：获取 1 小时在线预览地址（可用于直接打开 Demo 或验收）",
+    inputSchema: {
+      type: "object",
+      properties: { versionId: str("版本 ID"), path: str("可选：仓内相对路径，如 index.html 或 demo/index.html") },
+      required: ["versionId"],
+    },
+    argv: (a) => ["version", "preview-link", pos(a, "versionId"), ...optPos(a, "path"), "--json"],
+  },
+  {
+    name: "abandon_version",
+    description: "协同项目：放弃草稿或待审核版本（编号不可复用，可随时恢复；调用前须征得用户确认）",
+    inputSchema: {
+      type: "object",
+      properties: { versionId: str("版本 ID"), expectedRev: REV },
+      required: ["versionId"],
+    },
+    argv: (a) => ["version", "abandon", pos(a, "versionId"), ...opt("--expected-rev", s(a, "expectedRev")), "--yes", "--json"],
+  },
+  {
+    name: "resume_version",
+    description: "协同项目：恢复已放弃的版本为草稿",
+    inputSchema: {
+      type: "object",
+      properties: { versionId: str("版本 ID"), expectedRev: REV },
+      required: ["versionId"],
+    },
+    argv: (a) => ["version", "resume", pos(a, "versionId"), ...opt("--expected-rev", s(a, "expectedRev")), "--json"],
+  },
+  {
     name: "share_list",
     description: "查询分享链接：普通项目传方案 ID，协同项目传项目 ID（项目级）；在项目目录内可省略",
     inputSchema: { type: "object", properties: { target: str("方案 ID 或协同项目 ID"), dir: DIR } },
@@ -260,10 +330,83 @@ export const TOOLS: Tool[] = [
     ],
   },
   {
+    name: "share_password",
+    description: "原地设置、修改或移除已有分享链接的访问密码（不更换链接 URL）：set / random / remove 三选一",
+    inputSchema: {
+      type: "object",
+      properties: {
+        target: str("方案 ID 或协同项目 ID（在项目目录内可省略）"),
+        set: str("设置或修改为指定密码（6-200 字符）"),
+        random: bool("生成 6 位随机数字密码"),
+        remove: bool("移除访问密码（改为无密码链接）"),
+        dir: DIR,
+      },
+    },
+    argv: (a) => [
+      "share",
+      "password",
+      ...optPos(a, "target"),
+      ...opt("--set", s(a, "set")),
+      ...(a.random === true ? ["--random"] : []),
+      ...(a.remove === true ? ["--remove"] : []),
+      "--json",
+    ],
+  },
+  {
     name: "share_revoke",
     description: "撤销分享链接",
     inputSchema: { type: "object", properties: { shareId: str("分享 ID") }, required: ["shareId"] },
     argv: (a) => ["share", "revoke", pos(a, "shareId"), "--json"],
+  },
+  {
+    name: "member_list",
+    description: "协同项目：查看项目成员列表（成员可读）",
+    inputSchema: { type: "object", properties: { projectId: str("协同项目 ID") }, required: ["projectId"] },
+    argv: (a) => ["member", "list", pos(a, "projectId"), "--json"],
+  },
+  {
+    name: "member_candidates",
+    description: "协同项目：列出可添加的站内账号候选（仅项目创建者）",
+    inputSchema: { type: "object", properties: { projectId: str("协同项目 ID") }, required: ["projectId"] },
+    argv: (a) => ["member", "candidates", pos(a, "projectId"), "--json"],
+  },
+  {
+    name: "member_add",
+    description: "协同项目：按用户名或用户 ID 添加项目成员（仅项目创建者）",
+    inputSchema: {
+      type: "object",
+      properties: {
+        projectId: str("协同项目 ID"),
+        user: str("用户名或用户 ID"),
+        role: str("member（默认）| admin"),
+      },
+      required: ["projectId", "user"],
+    },
+    argv: (a) => ["member", "add", pos(a, "projectId"), pos(a, "user"), ...opt("--role", s(a, "role")), "--json"],
+  },
+  {
+    name: "member_set_role",
+    description: "协同项目：修改成员角色为 admin 或 member（仅项目创建者）",
+    inputSchema: {
+      type: "object",
+      properties: {
+        projectId: str("协同项目 ID"),
+        userId: str("成员用户 ID"),
+        role: str("member | admin"),
+      },
+      required: ["projectId", "userId", "role"],
+    },
+    argv: (a) => ["member", "role", pos(a, "projectId"), pos(a, "userId"), pos(a, "role"), "--json"],
+  },
+  {
+    name: "member_remove",
+    description: "协同项目：移除项目成员（仅项目创建者；调用前须征得用户确认）",
+    inputSchema: {
+      type: "object",
+      properties: { projectId: str("协同项目 ID"), userId: str("成员用户 ID") },
+      required: ["projectId", "userId"],
+    },
+    argv: (a) => ["member", "remove", pos(a, "projectId"), pos(a, "userId"), "--yes", "--json"],
   },
 ];
 

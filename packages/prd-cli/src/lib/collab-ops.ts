@@ -15,8 +15,13 @@ import {
   listCollabVersions,
   versionBranchRef,
   type ActionResponse,
+  type CollabMember,
   type CollabProject,
   type CollabVersionCard,
+  type DescriptionItem,
+  type IndexCheckResponse,
+  type MemberCandidate,
+  type PreviewLinkResponse,
   type VersionDetailResponse,
 } from "./collab-api";
 import { readCollabRc, writeCollabRc, type CollabRc } from "./collab-rc";
@@ -25,6 +30,7 @@ import {
   credentialArgs,
   excludeLocally,
   git,
+  gitIdentity,
   gitOk,
   headOid,
   isAncestor,
@@ -61,6 +67,15 @@ export async function requireCollabVersion(client: ApiClient, vid: string) {
   const legacy = await client.get(`/api/v1/versions/${vid}`);
   if (legacy.status === 200) throw unsupported();
   throw new CollabOpError(404, "not_found", `没有找到协同版本 ${vid}`);
+}
+
+/** pid 不是协同项目时：若它是旧项目则提示不支持，否则按不存在处理（只读，不改任何状态）。 */
+export async function requireCollabProject(client: ApiClient, pid: string): Promise<CollabProject> {
+  const project = await getCollabProject(client, pid);
+  if (project) return project;
+  const legacy = await client.get(`/api/v1/projects/${pid}`);
+  if (legacy.status === 200) throw unsupported();
+  throw new CollabOpError(404, "not_found", `没有找到协同项目 ${pid}`);
 }
 
 function projectSummary(p: CollabProject) {
@@ -387,6 +402,16 @@ export async function collabPush(client: ApiClient, o: CollabPushOptions): Promi
     note = o.changeNote ?? (o.autoNote ? `auto:${new Date().toISOString()}` : null);
     if (!note && o.ask) note = (await o.ask("提交说明（这次改了什么）")).trim() || null;
     if (!note) throw new CollabOpError(400, "change_note_required", "有未存档的修改：用 --change-note 写一句提交说明（或加 --auto-note）");
+    const ident = gitIdentity(o.cwd);
+    if (!ident.name || !ident.email) {
+      const missing = [...(!ident.name ? ["user.name"] : []), ...(!ident.email ? ["user.email"] : [])];
+      throw new CollabOpError(
+        400,
+        "git_identity_missing",
+        `Git 尚未配置提交身份（缺少 ${missing.join("、")}）。请在当前项目目录运行：\n  git config --local user.name "${me.name}"\n  git config --local user.email "your-name@example.local"`,
+        { missing, suggestedName: me.name },
+      );
+    }
     gitOk(o.cwd, ["add", "-A"]);
     const c = git(o.cwd, ["commit", "-q", "-m", note]);
     if (c.code !== 0) throw new CollabOpError(409, "git_failed", `存档失败：${(c.stderr || c.stdout).trim()}`);
@@ -542,7 +567,7 @@ export function parseExpectedRev(raw: string | undefined): number | undefined {
 export async function collabVersionAction(
   client: ApiClient,
   vid: string,
-  action: "submit" | "withdraw" | "approve" | "return",
+  action: "submit" | "withdraw" | "approve" | "return" | "abandon" | "resume",
   body: (detail: VersionDetailResponse) => Record<string, unknown>,
   opts: { expectedRev?: number } = {},
 ) {
@@ -569,8 +594,125 @@ export async function collabVersionAction(
     fail(res);
   }
   // 冻结提交：申请看动作后的版本（冻结值 / 创建者直接定稿的提交）；通过、退回看动作前的待审核版本
-  const submittedOid = action === "submit" ? res.data.version.headOid : action === "withdraw" ? null : detail.version.headOid;
+  const submittedOid =
+    action === "submit"
+      ? res.data.version.headOid
+      : action === "approve" || action === "return"
+        ? detail.version.headOid
+        : null;
   return { detail, response: res.data, status: res.status, expectedRev, expectedRevGiven: opts.expectedRev !== undefined, submittedOid };
+}
+
+/** `prd version edit`：修改草稿版本的名称、目标、描述（PATCH /api/collab/v1/versions/:vid）。 */
+export async function collabVersionEdit(
+  client: ApiClient,
+  vid: string,
+  patch: { name?: string; goal?: string; description?: DescriptionItem[] },
+  opts: { expectedRev?: number } = {},
+) {
+  if (patch.name === undefined && patch.goal === undefined && patch.description === undefined) {
+    throw new CollabOpError(400, "validation_error", "至少传一个 --name、--goal 或 --description");
+  }
+  const detail = await requireCollabVersion(client, vid);
+  const current = detail.version.rev;
+  if (opts.expectedRev !== undefined && opts.expectedRev !== current) {
+    throw new CollabOpError(
+      409,
+      "state_changed",
+      `版本已变化：你给的 rev=${opts.expectedRev}，当前 rev=${current}（状态：${STATE_LABEL[detail.version.state]}）。请刷新版本详情后重试`,
+      { expectedRev: opts.expectedRev, rev: current, state: detail.version.state, headOid: detail.version.headOid },
+    );
+  }
+  const expectedRev = opts.expectedRev ?? current;
+  const res = await client.patchJson<ActionResponse>(COLLAB_API.version(vid), {
+    ...patch,
+    expectedRev,
+  });
+  if (res.status !== 200 || !res.data) fail(res);
+  return { detail, response: res.data, expectedRev, expectedRevGiven: opts.expectedRev !== undefined };
+}
+
+/** `prd version index-check`：按当前可见提交预检 AGENTS.md 项目索引（不修改任何状态）。 */
+export async function collabVersionIndexCheck(client: ApiClient, vid: string) {
+  const detail = await requireCollabVersion(client, vid);
+  const res = await client.get<IndexCheckResponse>(COLLAB_API.versionIndexCheck(vid));
+  if (res.status !== 200 || !res.data) fail(res);
+  return {
+    kind: "collab" as const,
+    versionId: detail.version.id,
+    projectId: detail.version.projectId,
+    number: detail.version.number,
+    versionName: detail.version.name,
+    state: detail.version.state,
+    commitOid: res.data.commitOid,
+    indexReport: res.data.indexReport,
+  };
+}
+
+/** `prd version preview-link`：获取 1 小时在线预览地址（POST /versions/:vid/preview-link）。 */
+export async function collabVersionPreviewLink(client: ApiClient, vid: string, path?: string) {
+  const detail = await requireCollabVersion(client, vid);
+  const res = await client.postJson<PreviewLinkResponse>(
+    COLLAB_API.versionPreviewLink(vid),
+    path ? { path } : {},
+  );
+  if (res.status !== 200 || !res.data) fail(res);
+  return {
+    kind: "collab" as const,
+    versionId: detail.version.id,
+    projectId: detail.version.projectId,
+    number: detail.version.number,
+    versionName: detail.version.name,
+    state: detail.version.state,
+    url: res.data.url,
+    expiresAt: res.data.expiresAt,
+  };
+}
+
+/** `prd member list`：查看协同项目成员列表。 */
+export async function collabMemberList(client: ApiClient, pid: string) {
+  const project = await requireCollabProject(client, pid);
+  const res = await client.get<{ contractVersion: number; members: CollabMember[] }>(COLLAB_API.projectMembers(project.id));
+  if (res.status !== 200 || !res.data) fail(res);
+  return { kind: "collab" as const, projectId: project.id, projectName: project.name, members: res.data.members };
+}
+
+/** `prd member candidates`：查看可添加的站内账号候选（仅项目创建者）。 */
+export async function collabMemberCandidates(client: ApiClient, pid: string) {
+  const project = await requireCollabProject(client, pid);
+  const res = await client.get<{ contractVersion: number; users: MemberCandidate[] }>(COLLAB_API.projectMemberCandidates(project.id));
+  if (res.status !== 200 || !res.data) fail(res);
+  return { kind: "collab" as const, projectId: project.id, projectName: project.name, users: res.data.users };
+}
+
+/** `prd member add`：按账号名或用户 ID 添加协同项目成员（仅创建者）。 */
+export async function collabMemberAdd(
+  client: ApiClient,
+  pid: string,
+  userOrId: string,
+  role: "admin" | "member" = "member",
+) {
+  const project = await requireCollabProject(client, pid);
+  const body = UUID_RE.test(userOrId) ? { userId: userOrId, role } : { name: userOrId, role };
+  const res = await client.postJson<{ contractVersion: number; member: CollabMember }>(COLLAB_API.projectMembers(project.id), body);
+  if (res.status !== 201 || !res.data) fail(res);
+  return { kind: "collab" as const, projectId: project.id, projectName: project.name, member: res.data.member };
+}
+
+/** `prd member role`：修改成员角色为 admin 或 member（仅创建者）。 */
+export async function collabMemberSetRole(client: ApiClient, pid: string, uid: string, role: "admin" | "member") {
+  const project = await requireCollabProject(client, pid);
+  const res = await client.patchJson<{ contractVersion: number; member: CollabMember }>(COLLAB_API.projectMember(project.id, uid), { role });
+  if (res.status !== 200 || !res.data) fail(res);
+  return { kind: "collab" as const, projectId: project.id, projectName: project.name, member: res.data.member };
+}
+
+/** `prd member remove`：移除协同项目成员（仅创建者）。 */
+export async function collabMemberRemove(client: ApiClient, pid: string, uid: string) {
+  const project = await requireCollabProject(client, pid);
+  const res = await client.delete<{ contractVersion: number; removed: string }>(COLLAB_API.projectMember(project.id, uid));
+  if (res.status !== 200 || !res.data) fail(res);
+  return { kind: "collab" as const, projectId: project.id, projectName: project.name, removed: res.data.removed };
 }
 
 /** `prd version review`：只读，给审核人看内容、rev、冻结提交、索引检查与差异。 */

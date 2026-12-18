@@ -30,6 +30,7 @@ ENV NEXT_PUBLIC_PREVIEW_ORIGIN=$NEXT_PUBLIC_PREVIEW_ORIGIN
 COPY . .
 RUN pnpm --filter @prd-lab/renderer-pm-canvas build
 RUN pnpm --filter @prd-lab/renderer-html-canvas build
+RUN pnpm --filter @prd-lab/prd-cli build
 RUN pnpm --filter @prd-lab/main build
 RUN pnpm --filter @prd-lab/preview build
 

@@ -1,3 +1,4 @@
+import { spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { createServer, type Server } from "node:http";
 
@@ -21,6 +22,8 @@ export interface OAuthStartOptions {
   timeoutMs?: number;
   /** CLI 客户端主机名（os.hostname()）；server 端用作 token name "CLI on <client>" */
   clientHostname?: string;
+  /** 可选工具名（传给授权页 ?app=<工具名>，令牌名显示为 "<工具名> on <client>"） */
+  app?: string;
 }
 
 export interface OAuthResult {
@@ -42,46 +45,64 @@ export async function startOAuthFlow(opts: OAuthStartOptions): Promise<OAuthResu
   if (opts.clientHostname) {
     authUrl.searchParams.set("client", opts.clientHostname);
   }
+  if (opts.app && opts.app.trim()) {
+    authUrl.searchParams.set("app", opts.app.trim());
+  }
 
   return new Promise<OAuthResult>((resolve, reject) => {
     let settled = false;
+    const closeServer = () => {
+      server.close();
+      server.closeIdleConnections?.();
+      // 真实浏览器（Chrome/Safari）通常保持 HTTP keep-alive 并顺带请求 /favicon.ico；
+      // 避免回调响应完成后进程被浏览器长连接拖住不退出。
+      server.unref();
+      setTimeout(() => {
+        server.closeAllConnections?.();
+      }, 200).unref();
+    };
     const timer = setTimeout(() => {
       if (settled) return;
       settled = true;
-      server.close();
+      closeServer();
       reject(new Error("OAuth timeout: 用户未在 5 分钟内完成授权"));
     }, opts.timeoutMs ?? 5 * 60 * 1000);
 
     server.on("request", (req, res) => {
       const url = new URL(req.url ?? "/", `http://127.0.0.1:${port}`);
       if (url.pathname !== "/callback") {
-        res.writeHead(404).end();
+        res.writeHead(404, { connection: "close" }).end();
         return;
       }
       const token = url.searchParams.get("token");
       const echoedState = url.searchParams.get("state");
       if (settled) {
-        res.writeHead(200, { "content-type": "text/plain" }).end("already received");
+        res.writeHead(200, { "content-type": "text/plain", connection: "close" }).end("already received");
         return;
       }
       if (!token || echoedState !== state) {
         settled = true;
         clearTimeout(timer);
-        res.writeHead(400, { "content-type": "text/plain" }).end("invalid callback");
-        server.close();
+        res.writeHead(400, { "content-type": "text/plain", connection: "close" }).end("invalid callback");
+        closeServer();
         reject(new Error("OAuth callback invalid: 缺 token 或 state 不匹配"));
         return;
       }
       settled = true;
       clearTimeout(timer);
+      res.once("finish", () => {
+        closeServer();
+      });
       res
-        .writeHead(200, { "content-type": "text/html; charset=utf-8" })
+        .writeHead(200, {
+          "content-type": "text/html; charset=utf-8",
+          connection: "close",
+        })
         .end(
           "<!doctype html><meta charset=utf-8><title>PRD CLI</title>" +
             "<body style='font-family:system-ui;padding:40px;text-align:center'>" +
             "<h2>授权成功</h2><p>可以关闭此页面，回终端继续。</p></body>",
         );
-      server.close();
       resolve({ token, url: authUrl.toString() });
     });
 
@@ -94,11 +115,22 @@ async function openBrowser(url: string, opener?: OAuthStartOptions["openBrowser"
     await opener(url);
     return;
   }
+  // 始终打印授权链接：即使浏览器未弹出、开错账号 Profile 或处于无头/沙箱环境，用户也可直接复制打开。
+  console.log(`[prd] 授权链接（若浏览器未自动打开，请手动访问）：${url}`);
   try {
-    const { default: open } = await import("open");
-    await open(url);
+    const [cmd, args] =
+      process.platform === "darwin"
+        ? ["open", [url]]
+        : process.platform === "win32"
+          ? ["cmd", ["/c", "start", "", url]]
+          : ["xdg-open", [url]];
+    const child = spawn(cmd, args, { detached: true, stdio: "ignore" });
+    child.on("error", () => {
+      // 无 GUI / 缺 xdg-open 时静默兜底，上方已打印完整 URL
+    });
+    child.unref();
   } catch {
-    console.log(`[prd] 请在浏览器打开：${url}`);
+    // 上方已打印完整 URL
   }
 }
 

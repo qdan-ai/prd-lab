@@ -1,261 +1,150 @@
-# 对话样例
+# 产品经理实战对话样例
 
-下面是 7 个真实场景的对话样例（含首次发版、未登录引导、查询、新建项目、归档确认、画板再发一版复用链接、给已有链接加密码），演示 Claude 在这个 Skill 加载后会怎么回应。
+以下 8 个高频场景演示了 PM 装完一站式 `prd-publish` Skill（v2.0）后，在不同 Agent 工具中用自然语言指挥操作的完整闭环。
 
-> 除样例 2 外，所有样例都假设本会话已跑过 `prd doctor` 且通过。每个新会话首次触发本 skill 时，Claude 都会先跑一次 doctor（详见 SKILL.md "前置假设"段）。为简洁起见，示例只在样例 4 演示了 doctor，其他样例省略了重复的 doctor 步骤。
-
----
-
-## 样例 1：典型发版三连
-
-**用户**：把这个 demo 推到 PRD-Lab，老板要看
-
-**Claude**：
-```
-我来帮你推送。先看下当前目录配置...
-
-[运行 cat .prdrc.json]
-{"projectName": "AI投顾", "versionName": "选好股 4.0"}
-
-目标项目：「AI投顾」/「选好股 4.0」。这次有哪些改动？一句话总结即可。
-```
-
-**用户**：调整了顶栏布局，加了暗色模式
-
-**Claude**：
-```
-[目录根上只有 index.html，无 canvas.json → renderer 选 default]
-[运行 prd push --json --change-note "调整顶栏布局 + 加暗色模式" --renderer default]
-解析结果：versionId = 5e2c..., snapshot.seqNo = 1, rendererName = null
-[运行 prd share list 5e2c... --json]
-解析结果：share = null（该方案还没建过分享）
-[运行 prd share create 5e2c... --json]
-解析结果：shareUrl = {{ENDPOINT}}/share/abc123, password = null（无密码）
-
-✓ 已推送到 PRD-Lab！
-
-  链接：{{ENDPOINT}}/share/abc123
-
-（链接对应整个方案：之后再推新版本，刷新同一链接就能看到，还能切换历史版本。
-  任何拿到链接的人都能查看，请勿公开转发；建议私聊老板。需要加密码可以告诉我。）
-```
+> 说明：示例中的 UUID 与链接均为占位，实际运行时 Agent 会按 `config.json`（默认 `{{ENDPOINT}}`）与真实接口返回填入；如已挂载 PRD-Lab MCP 会自动优先调 MCP 工具，否则直接调用包内 `scripts/prd.cjs`。
 
 ---
 
-## 样例 2：未登录引导
+## 样例 1：新 PM 首次使用（零源码门槛 + 浏览器一键授权）
 
-**用户**：发到 PRD-Lab
+**PM**：帮我把这个目录里的需求方案上传到 PRD-Lab
 
-**Claude**：
-```
-先做下环境自检...
+**Agent**：
+1. 跑内置 `scripts/prd.cjs doctor --json`，发现 `loggedIn: false`。
+2. 直接启动授权命令（或若在沙箱内则把这一行发给 PM 在终端跑）：
+   `node "<SKILL_DIR>/scripts/prd.cjs" login --endpoint {{ENDPOINT}} --app "<工具名>"`
+3. 回复 PM：
+   > 我已启动 PRD-Lab 授权并打印了授权链接，请在弹出的浏览器页面确认是你的账号后点「授权」即可（如果还没设置过个人密码，请先去 `{{ENDPOINT}}/settings/password` 设一个个人密码）。点完告诉我一声，我马上帮你继续上传！
 
-[运行 prd doctor]
-✗ ~/.prdrc 不存在或字段不全
-  → 跑 'prd login' 完成 OAuth 授权
+---
 
-请先在终端跑 `prd login`，浏览器授权后 token 会自动写入 ~/.prdrc。完成后再跟我说一声，我接着推送。
+## 样例 2：首次建项目并上传方案（默认建协同项目 + 自动生成 `AGENTS.md` 索引 + 自动给分享链接）
+
+**PM**：建个新项目叫「积分商城一期」，团队可见，把当前目录的 PRD 和原型都传上去
+
+**Agent 内部闭环**：
+1. `doctor --json` 确认 `collabEnabled: true`、`git` 就绪。
+2. 确认当前目录不在无关外层仓库内；默认建协同项目：
+   `project create "积分商城一期" --type collab --visibility team --json`
+3. 准备独立目录并建首个草稿版本 `V1.0`（带名称、目标、初始描述）。
+4. 扫描 `docs/PRD.md` 和 `prototypes/index.html`，调用 `scripts/project-index.mjs --write` 自动生成合法的 `AGENTS.md` 项目索引（省略 `versionId`、大小写精确校验通过）。
+5. `git status --short` 核对无敏感文件 → 执行 `push`。
+6. 调用 `version index-check` 服务端复检通过。
+7. 调用 `share list` → `share create` 生成默认无密码访客分享链接。
+
+**Agent 回复**：
+```text
+✓ 已创建协同项目「积分商城一期」（团队可见）并上传 V1.0 草稿！
+
+- 项目地址：{{ENDPOINT}}/projects/<projectId>
+- 当前版本：V1.0「初版方案」（草稿）
+- 版本描述：
+  - 【新增】积分兑换主流程 PRD 与交互原型
+- 项目索引：已自动生成根目录 AGENTS.md（本地与服务端校验均通过）
+- 分享链接：{{ENDPOINT}}/share/<shareId>
+  直达 V1.0：{{ENDPOINT}}/share/<shareId>?version=<versionId>
+  （默认无密码，后续更新内容刷新同一链接即可看；需要加密码随时告诉我。）
+
+说明：上传已完成，网页预览尚未在浏览器中验证。做完后跟我说「申请定稿」即可。
 ```
 
 ---
 
-## 样例 3：查询回溯
+## 样例 3：草稿迭代推送（自动归并补齐当前版本描述 + 复用已有分享链接）
 
-**用户**：上次 AI 投顾改了啥
+**PM**：我刚补了风控拦截弹窗的交互和说明，帮我再传一版
 
-**Claude**：
-```
-[运行 prd list projects --json]
-找到「AI 投顾」项目，有 3 个方案：选好股 4.0 / 合规版 / 新手版。
-你想看哪个？还是看所有方案的最新版本？
-```
+**Agent 内部闭环**：
+1. 检查 `AGENTS.md`（如有新增页面同步更新索引）。
+2. `push --change-note "补充风控拦截弹窗交互与说明"`。
+3. 对比本次真实 diff 与原版本描述，归并去重后自动调 `version edit` 回写草稿版本描述。
+4. `share list` 命中已有链接直接复用。
 
-**用户**：选好股 4.0
+**Agent 回复**：
+```text
+✓ 已推送到 V1.0「初版方案」（草稿，提交 4f8a12c9e102）。
 
-**Claude**：
-```
-[运行 prd list snapshots <versionId> --json]
+我已顺手把本次改动合并更新到当前版本描述（不满意随时让我改）：
+- 【新增】积分兑换主流程 PRD 与交互原型
+- 【新增】高风险操作风控拦截弹窗交互与规则说明
 
-方案「选好股 4.0」的版本时间轴：
-
-  v3  "4.0.4"  by 张三   2 小时前
-      改动：调整了顶栏布局，添加暗色模式
-
-  v2  by 张三            昨天 14:32
-      改动：修复列表分页 bug
-
-  v1  by 张三            3 天前
-      改动：初版上线
+分享链接（沿用原链接，刷新即见最新）：
+  {{ENDPOINT}}/share/<shareId>?version=<versionId>
 ```
 
 ---
 
-## 样例 4：新建项目
+## 样例 4：给已有分享链接加密码 / 改密码（原地生效，不作废旧链接）
 
-**用户**：在 PRD-Lab 帮我建一个项目叫"AI 投顾"
+**PM**：把这个项目的分享链接加个 6 位随机密码
 
-**Claude**：
-```
-[运行 prd doctor]
-✓ ~/.prdrc 存在 + endpoint 可达 + token 有效
+**Agent**：
+调用 `share password <projectId> --random --json`（无需 `--rotate`，原链接地址不变）：
+```text
+✓ 已为分享链接设置访问密码（原链接地址不变，无需重发新链接）：
 
-[运行 prd project create "AI 投顾" --json]
-解析结果：project.id = p_4f8a...（空项目，暂无方案）
+  链接：{{ENDPOINT}}/share/<shareId>
+  密码：482915
 
-✓ 已建空项目「AI 投顾」（暂无方案）。
-
-接下来 cd 到 demo 目录，跟我说"把这个 demo 推到 AI 投顾"，我会自动建好首个方案并发版给老板。
+（密码仅本次显示一次，请妥善保存；如需移除密码或作废换新链接随时告诉我。）
 ```
 
 ---
 
-## 样例 5：项目管理 + 二次确认
+## 样例 5：普通成员（`member`）上传方案（分享无权时优雅降级给预览链接）
 
-**用户**：把"试验场"项目删了
+**PM（普通成员）**：把我负责的 V1.2 草稿推上去
 
-**Claude**：
-```
-[运行 prd list projects --json]
-找到「试验场」项目（id: p_xyz789），下面有 2 个方案 / 共 5 个快照。
+**Agent**：
+1. `push` 成功 → 自动更新版本描述 → `index-check` 通过。
+2. 查分享收到 `403 forbidden_role` → 自动改调 `version preview-link <vid>` 拿到 1 小时在线预览地址。
+3. 回复 PM：
+```text
+✓ 已推送到 V1.2「短信登录优化」（草稿）并更新版本描述。
 
-确认要归档整个「试验场」项目吗？归档后所有方案和快照都会软删（可在 web 上恢复，但 CLI 现在没有恢复命令）。
-```
+- 站内项目页：{{ENDPOINT}}/projects/<projectId>
+- 本版在线预览（1 小时有效）：<previewUrl>
 
-**用户**：确认
-
-**Claude**：
-```
-[运行 prd project archive p_xyz789 --yes]
-✓ 已归档项目 p_xyz789
+提示：你当前是该项目普通成员，外部访客分享链接需由项目创建者或管理员在项目页顶部点「分享」开启（或把你设为项目管理员）。
 ```
 
 ---
 
-## 样例 6：再推一版画板（方案已有分享链接）
+## 样例 6：申请定稿与项目创建者审核
 
-**用户**：把最新的画板再发给老板
+**PM（作者）**：V1.2 做完了，申请定稿
 
-**Claude**：
-```
-[运行 prd doctor] → .prdrc.json (project=AI投顾 version=产品规格画板)
-[根目录 canvas.json 含 "format": "board/v1"，配 blocks/ docs/ → renderer 选 html-canvas]
-[运行 prd push --json --change-note "补充风控页交互" --renderer html-canvas]
-解析结果：versionId = 5e2c..., snapshot.seqNo = 4, rendererName = "html-canvas",
-          __computed.docs 与本地 docs/ 一致
-[运行 prd share list 5e2c... --json]
-解析结果：已有链接（无密码），shareUrl = {{ENDPOINT}}/share/abc123
-
-✓ 已推送到 PRD-Lab，新版本 v4。
-
-  链接：{{ENDPOINT}}/share/abc123
-
-（还是之前那条链接，拿到的人刷新就能看到新版本，也能切回历史版本。
-  任何拿到链接的人都能查看，请勿公开转发；建议私聊老板。需要加密码可以告诉我。）
-```
-
-> 方案已有链接时直接复用，不跑 `share create`，也不加 `--rotate`。
-> 遇到 `duplicateOfActive = true`（内容与上次完全相同）也一样——链接不受影响，告知用户即可，
-> 除非用户明确要 `--force-new` 强制新建版本。
+**Agent**：
+1. 先跑 `version index-check` 确认通过，再跑 `version review` 读取 `rev` 与完整差异。
+2. 整理最终去重后的版本描述展示给 PM 确认：
+   > 最终描述整理如下，确认后我提交定稿申请：
+   > - 【新增】短信验证码登录主流程与异常兜底
+   > - 【调整】登录页按钮文案与倒计时提示
+3. PM 确认后执行 `version submit <vid> --description "..." --expected-rev <rev> --json`：
+   - 若 PM 是创建者，直接定稿（`result: "final"`）；
+   - 若 PM 是普通成员，进入 `pending` 等待项目创建者审核（创建者后续说「审核 V1.2」时，Agent 先 `version review` 展示差异与冻结提交 SHA，经确认后带 `--expected-rev <rev>` 执行 `approve` 或 `return`）。
 
 ---
 
-## 样例 7：给已有链接加密码
+## 样例 7：拉取团队最新正式需求并对比真实业务变化
 
-**用户**：这个画板的链接加个密码
+**PM**：拉取「积分商城一期」的最新正式需求，并告诉我相比 V1.0 业务规则和原型具体改了什么
 
-**Claude**：
-```
-[运行 prd share list 5e2c... --json]
-解析结果：已有链接（无密码），shareUrl = {{ENDPOINT}}/share/abc123
-
-加密码需要换一条新链接：旧链接 .../share/abc123 会立即失效，
-之前发出去的人要重新拿新链接。确认换吗？
-```
-
-**用户**：确认
-
-**Claude**：
-```
-[运行 prd share create 5e2c... --rotate --random --json]
-解析结果：shareUrl = {{ENDPOINT}}/share/ghi789, password = 458912
-
-✓ 已换成带密码的新链接！
-
-  链接：{{ENDPOINT}}/share/ghi789
-  密码：458912
-
-（密码只显示这一次，请保存好；旧链接已失效。建议私聊老板不要群发。）
-```
-
-> 想用自定义密码而非随机的，把 `--random` 换成 `--password "<你的密码>"`（6-200 字符）。
+**Agent**：
+1. `list projects` + `list versions` 核对 V1.0 与最新正式版 `V1.2` 的完整 `headOid`。
+2. 在干净目录执行 `pull` 拉取正式主线（不覆盖 PM 已有未提交工作），按 `AGENTS.md` 的 `readingOrder` 读取结构。
+3. 调用 `scripts/compare-commits.mjs` 采集 V1.0 → V1.2 的只读真实 diff 证据。
+4. 按「业务规则变化 / 原型交互变化 / 验收变化 / 包装调整」输出结构化对照表，标注对应文件路径与行，并诚实列出二进制附件或被截断范围（如有）。
 
 ---
 
-## 样例 8：协同项目提交方案（还没有自己的版本）
+## 样例 8：兼容旧普通上传项目 / 画板发版
 
-**用户**：把方案提交上去
+**PM**：把这个 html-canvas 画板推到我之前的普通项目「AI 投顾 / 产品规格画板」
 
-**Claude**：
-```
-[运行 prd doctor]
-解析结果：工作目录 .prdrc.json（协同项目 选好股 5.0）→ 走工作流 D
-
-[运行 prd list versions 7f3a... --json]
-解析结果：你在该项目还没有草稿版本
-
-这个协同项目里你还没有自己的版本，先建一个：
-  1. 版本名称？
-  2. 编号（如 V1.3）？
-  3. 这一版的目标？
-  4. 描述（每条一行，可标"新增 / 调整 / 修复"）？
-```
-
-**用户**：登录改版，V1.3，提升登录转化，新增短信登录；调整按钮文案
-
-**Claude**：
-```
-[运行 prd version create 7f3a... "登录改版" --number V1.3 --goal "提升登录转化" --description "新增: 短信登录
-调整: 按钮文案" --json]
-[运行 prd push --json --change-note "短信登录初版" --version V1.3]
-解析结果：kind=collab, number=V1.3, state=draft, commit=3c9e1a…
-
-✓ 已提交到版本 V1.3「登录改版」（草稿），提交 3c9e1a2b4d5f。
-做完后跟我说"申请定稿"。
-```
-
----
-
-## 样例 9：协同项目申请定稿与审核
-
-**用户**：V1.3 做完了，申请定稿
-
-**Claude**：
-```
-最终描述我整理成：
-  - 【新增】短信验证码登录
-  - 【调整】登录按钮文案改为"立即登录"
-确认就提交申请？
-```
-
-**用户**：确认
-
-**Claude**：
-```
-[运行 prd version submit 9b1c... --description "新增: 短信验证码登录
-调整: 登录按钮文案改为「立即登录」" --json]
-解析结果：result=pending，indexReport 提示 AGENTS.md 缺少项目索引专节
-
-✓ 已申请定稿 V1.3，等项目创建者审核。
-提醒：根目录 AGENTS.md 还没有项目索引，审核通过时会被退回，建议补上后再提交一次。
-```
-
-> 项目创建者说"审核 V1.3"时：先 `prd list versions <项目ID> --json` 找待审核版本，再 `prd version review <版本ID> --json` 看内容、冻结提交与 `rev`；复述"通过后成为正式内容并打标签"，确认后 `prd version approve <版本ID> --expected-rev <rev> --json`；退回用 `prd version return <版本ID> --expected-rev <rev> --reason "<原因>" --json`。返回 `state_changed` 就重新 review，不要去掉 `--expected-rev` 硬过。
-
----
-
-## 注意事项
-
-- 这些示例里 ID 都是占位（`5e2c...` / `p_xyz789` 等），实际跑时 Claude 会用真实 ID
-- 进度信息（`[运行 ...]`、`解析结果：...`）是为了让你看明白 Claude 内部在跑什么，实际对话里 Claude 通常直接给结果
-- 分享命令（`share list / create`）用的是方案 `versionId`，不是快照 `snapshot.id`
-- 带密码的链接密码丢了只能 `prd share create <versionId> --rotate --random` 换新链接（后端不存明文，旧链接随之失效）；无密码链接没有密码可丢
+**Agent**：
+1. 识别到目标项目 `kind: "upload"`，走普通上传兼容流程。
+2. 检查根目录 `canvas.json` 含 `"format": "board/v1"` → 显式传 `--renderer html-canvas`。
+3. `push` 成功，核对 `snapshot.rendererName === "html-canvas"` 与 `__computed.docs` 一致。
+4. `share list <versionId>` 复用已有方案级链接（无则自动创建默认无密码链接），把版本号和分享链接回给 PM。
